@@ -13,6 +13,7 @@ export const NODE_OPERATIONS = {
   AppendAttemptLogs: { operationId: "AppendAttemptLogs", method: "POST", path: "/v1/node/attempts/{attId}/logs", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
   ClaimLease: { operationId: "ClaimLease", method: "POST", path: "/v1/node/{sysId}/leases/claim", contract: "node-v1.yaml", pathParams: ["sysId"] as const, isWrite: true },
   CommitArtifact: { operationId: "CommitArtifact", method: "POST", path: "/v1/node/attempts/{attId}/artifacts/commit", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
+  CommitKeyedCache: { operationId: "CommitKeyedCache", method: "POST", path: "/v1/node/attempts/{attId}/cache/keyed/commit", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
   CompleteAttempt: { operationId: "CompleteAttempt", method: "POST", path: "/v1/node/attempts/{attId}/complete", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
   EnrollNode: { operationId: "EnrollNode", method: "POST", path: "/v1/node/enroll", contract: "node-v1.yaml", pathParams: [] as const, isWrite: true },
   GetAttemptJob: { operationId: "GetAttemptJob", method: "GET", path: "/v1/node/attempts/{attId}/job", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: false },
@@ -25,12 +26,15 @@ export const NODE_OPERATIONS = {
   PresignCacheBatch: { operationId: "PresignCacheBatch", method: "POST", path: "/v1/node/attempts/{attId}/cache/presign", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
   PresignUpstreamArtifacts: { operationId: "PresignUpstreamArtifacts", method: "POST", path: "/v1/node/attempts/{attId}/artifacts/upstream", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
   RenewLease: { operationId: "RenewLease", method: "POST", path: "/v1/node/attempts/{attId}/lease/renew", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
+  ResolveKeyedCache: { operationId: "ResolveKeyedCache", method: "POST", path: "/v1/node/attempts/{attId}/cache/keyed/resolve", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
+  SaveKeyedCache: { operationId: "SaveKeyedCache", method: "POST", path: "/v1/node/attempts/{attId}/cache/keyed/save", contract: "node-v1.yaml", pathParams: ["attId"] as const, isWrite: true },
 } as const satisfies Record<string, OrchestraOperationDescriptor>;
 
 export interface OrchestraNodeOperations {
   appendAttemptLogs<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   claimLease<T = Record<string, unknown>>(params: { sysId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   commitArtifact<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  commitKeyedCache<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   completeAttempt<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   enrollNode<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   getAttemptJob<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraRequestOptions): Promise<OrchestraJsonResult<T>>;
@@ -43,6 +47,8 @@ export interface OrchestraNodeOperations {
   presignCacheBatch<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   presignUpstreamArtifacts<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   renewLease<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  resolveKeyedCache<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  saveKeyedCache<T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
 }
 
 export function createNodeOperations(exec: OrchestraOperationExecutor): OrchestraNodeOperations {
@@ -50,6 +56,7 @@ export function createNodeOperations(exec: OrchestraOperationExecutor): Orchestr
     appendAttemptLogs: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.AppendAttemptLogs, params, options),
     claimLease: <T = Record<string, unknown>>(params: { sysId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.ClaimLease, params, options),
     commitArtifact: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.CommitArtifact, params, options),
+    commitKeyedCache: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.CommitKeyedCache, params, options),
     completeAttempt: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.CompleteAttempt, params, options),
     enrollNode: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.EnrollNode, undefined, options),
     getAttemptJob: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraRequestOptions) => exec<T>(NODE_OPERATIONS.GetAttemptJob, params, options),
@@ -62,5 +69,7 @@ export function createNodeOperations(exec: OrchestraOperationExecutor): Orchestr
     presignCacheBatch: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.PresignCacheBatch, params, options),
     presignUpstreamArtifacts: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.PresignUpstreamArtifacts, params, options),
     renewLease: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.RenewLease, params, options),
+    resolveKeyedCache: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.ResolveKeyedCache, params, options),
+    saveKeyedCache: <T = Record<string, unknown>>(params: { attId: string }, options?: OrchestraWriteOptions) => exec<T>(NODE_OPERATIONS.SaveKeyedCache, params, options),
   };
 }

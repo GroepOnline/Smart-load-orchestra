@@ -11,6 +11,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/controlendpoint"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/runtime/keyedcache"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/auth"
 	"github.com/GroepOnline/Smart-load-orchestra/pkg/httpclient"
 	"github.com/coder/websocket"
@@ -59,6 +60,10 @@ type NodeClient struct {
 	dial          func(ctx context.Context, wsURL, component, version string, subprotocols ...string) (*websocket.Conn, *http.Response, error)
 	idem          func() (string, error)
 	idemNamespace string
+}
+
+func (c *NodeClient) KeyedCacheClient() (keyedcache.Plane, keyedcache.TransferClient) {
+	return keyedcache.NewNodePlane(c.do, c.client, c.timeout, c.maxResponse)
 }
 
 // NewNodeClient validates cfg and builds the client.

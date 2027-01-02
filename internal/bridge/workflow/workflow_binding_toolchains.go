@@ -8,13 +8,14 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	wfcache "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/cache"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-func portableWorkflowToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, string, bool, error) {
+func portableWorkflowToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, string, *wfcache.PendingEntry, bool, error) {
 	if strings.HasPrefix(uses, "dtolnay/rust-toolchain@") {
 		requirement, matched, err := portableWorkflowRustToolchainStep(index, step, uses)
-		return requirement, "", matched, err
+		return requirement, "", nil, matched, err
 	}
 	if strings.HasPrefix(uses, "actions/setup-go@") {
 		return portableWorkflowGoToolchainStep(index, step, uses)
@@ -38,40 +39,44 @@ func portableWorkflowToolchainStep(index int, step *yaml.Node, uses string) (*do
 		}
 	}
 	if toolchain == "" {
-		return nil, "", false, nil
+		return nil, "", nil, false, nil
 	}
 	sha := strings.TrimPrefix(uses, "actions/setup-"+toolchain+"@")
 	if !validSHA1Hex(sha) {
-		return nil, "", true, fmt.Errorf("workflow toolchain setup step %d is not pinned to a full commit SHA", index)
+		return nil, "", nil, true, fmt.Errorf("workflow toolchain setup step %d is not pinned to a full commit SHA", index)
 	}
 	with, validShape := portableWorkflowToolchainStepShape(step, inputName)
 	if !validShape {
-		return nil, "", true, fmt.Errorf("workflow toolchain setup step %d has unsupported modifiers or inputs", index)
+		return nil, "", nil, true, fmt.Errorf("workflow toolchain setup step %d has unsupported modifiers or inputs", index)
 	}
 	version := portableWorkflowToolchainVersion(with, inputName)
 	if version == "" {
-		return nil, "", true, fmt.Errorf("workflow toolchain setup step %d does not declare an exact numeric %s", index, inputName)
+		return nil, "", nil, true, fmt.Errorf("workflow toolchain setup step %d does not declare an exact numeric %s", index, inputName)
 	}
-	return &domain.ImpactToolchainRequirement{Toolchain: toolchain, VersionSpec: version, Action: uses}, "", true, nil
+	return &domain.ImpactToolchainRequirement{Toolchain: toolchain, VersionSpec: version, Action: uses}, "", nil, true, nil
 }
 
-func portableWorkflowUVToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, string, bool, error) {
+func portableWorkflowUVToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, string, *wfcache.PendingEntry, bool, error) {
 	sha := strings.TrimPrefix(uses, "astral-sh/setup-uv@")
 	if !validSHA1Hex(sha) {
-		return nil, "", true, fmt.Errorf("workflow uv toolchain step %d is not pinned to a full commit SHA", index)
+		return nil, "", nil, true, fmt.Errorf("workflow uv toolchain step %d is not pinned to a full commit SHA", index)
 	}
-	with, validShape := portableWorkflowUVToolchainStepShape(step)
+	with, cacheEnabled, validShape := portableWorkflowUVToolchainStepShape(step)
 	if !validShape {
-		return nil, "", true, fmt.Errorf("workflow uv toolchain step %d has unsupported modifiers or inputs", index)
+		return nil, "", nil, true, fmt.Errorf("workflow uv toolchain step %d has unsupported modifiers or inputs", index)
 	}
 	version := portableWorkflowExactScalarValue(with, "version")
 	if !validExactPortableVersion(version) {
-		return nil, "", true, fmt.Errorf("workflow uv toolchain step %d does not declare an exact numeric major.minor.patch version", index)
+		return nil, "", nil, true, fmt.Errorf("workflow uv toolchain step %d does not declare an exact numeric major.minor.patch version", index)
 	}
-	return &domain.ImpactToolchainRequirement{Toolchain: domain.ToolchainUV, VersionSpec: version, Action: uses}, "", true, nil
+	var cacheEntry *wfcache.PendingEntry
+	if cacheEnabled {
+		cacheEntry = wfcache.BuildUVEntry(version)
+	}
+	return &domain.ImpactToolchainRequirement{Toolchain: domain.ToolchainUV, VersionSpec: version, Action: uses}, "", cacheEntry, true, nil
 }
 
-func portableWorkflowUVToolchainStepShape(step *yaml.Node) (*yaml.Node, bool) {
+func portableWorkflowUVToolchainStepShape(step *yaml.Node) (*yaml.Node, bool, bool) {
 	var with *yaml.Node
 	for i := 0; i+1 < len(step.Content); i += 2 {
 		key := step.Content[i].Value
@@ -80,65 +85,46 @@ func portableWorkflowUVToolchainStepShape(step *yaml.Node) (*yaml.Node, bool) {
 		case "with":
 			with = step.Content[i+1]
 		default:
-			return nil, false
+			return nil, false, false
 		}
 	}
 	if with == nil || with.Kind != yaml.MappingNode || len(with.Content) != 4 {
-		return nil, false
+		return nil, false, false
 	}
-	return with, portableWorkflowUVToolchainInputsExact(with)
+	cacheEnabled, ok := wfcache.ParseUVToolchainInputs(with)
+	return with, cacheEnabled, ok
 }
 
-func portableWorkflowUVToolchainInputsExact(with *yaml.Node) bool {
-	versionInputs := 0
-	cacheDisabled := false
-	for i := 0; i+1 < len(with.Content); i += 2 {
-		key := with.Content[i]
-		value := with.Content[i+1]
-		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
-			return false
-		}
-		switch key.Value {
-		case "version":
-			versionInputs++
-		case "enable-cache":
-			if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" || value.Value != "false" {
-				return false
-			}
-			cacheDisabled = true
-		default:
-			return false
-		}
-	}
-	return versionInputs == 1 && cacheDisabled
-}
-
-func portableWorkflowGoToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, string, bool, error) {
+func portableWorkflowGoToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, string, *wfcache.PendingEntry, bool, error) {
 	sha := strings.TrimPrefix(uses, "actions/setup-go@")
 	if !validSHA1Hex(sha) {
-		return nil, "", true, fmt.Errorf("workflow go toolchain step %d is not pinned to a full commit SHA", index)
+		return nil, "", nil, true, fmt.Errorf("workflow go toolchain step %d is not pinned to a full commit SHA", index)
 	}
-	with, validShape := portableWorkflowGoToolchainStepShape(step)
+	with, cacheEnabled, cacheDepPath, validShape := portableWorkflowGoToolchainStepShape(step)
 	if !validShape {
-		return nil, "", true, fmt.Errorf("workflow go toolchain step %d has unsupported modifiers or inputs", index)
+		return nil, "", nil, true, fmt.Errorf("workflow go toolchain step %d has unsupported modifiers or inputs", index)
 	}
 	version := portableWorkflowToolchainVersion(with, "go-version")
 	versionFile := portableWorkflowExactScalarValue(with, "go-version-file")
 	if (version == "") == (versionFile == "") {
-		return nil, "", true, fmt.Errorf("workflow go toolchain step %d must declare exactly one exact go-version or go-version-file input", index)
+		return nil, "", nil, true, fmt.Errorf("workflow go toolchain step %d must declare exactly one exact go-version or go-version-file input", index)
 	}
 	requirement := &domain.ImpactToolchainRequirement{Toolchain: domain.ToolchainGo, Action: uses}
+	var cacheEntry *wfcache.PendingEntry
+	if cacheEnabled {
+		cacheEntry = wfcache.BuildGoEntry(version, cacheDepPath)
+	}
 	if version != "" {
 		if !validExactPortableVersion(version) {
-			return nil, "", true, fmt.Errorf("workflow go toolchain step %d does not declare an exact numeric major.minor.patch go-version", index)
+			return nil, "", nil, true, fmt.Errorf("workflow go toolchain step %d does not declare an exact numeric major.minor.patch go-version", index)
 		}
 		requirement.VersionSpec = version
-		return requirement, "", true, nil
+		return requirement, "", cacheEntry, true, nil
 	}
 	if versionFile != "go.mod" {
-		return nil, "", true, fmt.Errorf("workflow go toolchain step %d go-version-file is not the supported exact root go.mod path", index)
+		return nil, "", nil, true, fmt.Errorf("workflow go toolchain step %d go-version-file is not the supported exact root go.mod path", index)
 	}
-	return requirement, versionFile, true, nil
+	return requirement, versionFile, cacheEntry, true, nil
 }
 
 func portableWorkflowExactScalarValue(with *yaml.Node, inputName string) string {
@@ -149,7 +135,7 @@ func portableWorkflowExactScalarValue(with *yaml.Node, inputName string) string 
 	return value.Value
 }
 
-func portableWorkflowGoToolchainStepShape(step *yaml.Node) (*yaml.Node, bool) {
+func portableWorkflowGoToolchainStepShape(step *yaml.Node) (*yaml.Node, bool, string, bool) {
 	var with *yaml.Node
 	for i := 0; i+1 < len(step.Content); i += 2 {
 		key := step.Content[i].Value
@@ -158,37 +144,14 @@ func portableWorkflowGoToolchainStepShape(step *yaml.Node) (*yaml.Node, bool) {
 		case "with":
 			with = step.Content[i+1]
 		default:
-			return nil, false
+			return nil, false, "", false
 		}
 	}
-	if with == nil || with.Kind != yaml.MappingNode || len(with.Content) != 4 {
-		return nil, false
+	if with == nil || with.Kind != yaml.MappingNode || (len(with.Content) != 4 && len(with.Content) != 6) {
+		return nil, false, "", false
 	}
-	return with, portableWorkflowGoToolchainInputsExact(with)
-}
-
-func portableWorkflowGoToolchainInputsExact(with *yaml.Node) bool {
-	versionInputs := 0
-	cacheDisabled := false
-	for i := 0; i+1 < len(with.Content); i += 2 {
-		key := with.Content[i]
-		value := with.Content[i+1]
-		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
-			return false
-		}
-		switch key.Value {
-		case "go-version", "go-version-file":
-			versionInputs++
-		case "cache":
-			if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" || value.Value != "false" {
-				return false
-			}
-			cacheDisabled = true
-		default:
-			return false
-		}
-	}
-	return versionInputs == 1 && cacheDisabled
+	cacheEnabled, cacheDepPath, ok := wfcache.ParseGoToolchainInputs(with, portableWorkflowExactScalarValue)
+	return with, cacheEnabled, cacheDepPath, ok
 }
 
 func portableWorkflowRustToolchainStep(index int, step *yaml.Node, uses string) (*domain.ImpactToolchainRequirement, bool, error) {

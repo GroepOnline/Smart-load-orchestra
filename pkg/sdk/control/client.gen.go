@@ -287,6 +287,24 @@ func (e DecisionTraceImpactInputsArtifactFailurePolicy) Valid() bool {
 	}
 }
 
+// Defines values for DecisionTraceImpactInputsCacheEntriesFailurePolicy.
+const (
+	DecisionTraceImpactInputsCacheEntriesFailurePolicyFail DecisionTraceImpactInputsCacheEntriesFailurePolicy = "fail"
+	DecisionTraceImpactInputsCacheEntriesFailurePolicyWarn DecisionTraceImpactInputsCacheEntriesFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the DecisionTraceImpactInputsCacheEntriesFailurePolicy enum.
+func (e DecisionTraceImpactInputsCacheEntriesFailurePolicy) Valid() bool {
+	switch e {
+	case DecisionTraceImpactInputsCacheEntriesFailurePolicyFail:
+		return true
+	case DecisionTraceImpactInputsCacheEntriesFailurePolicyWarn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution.
 const (
 	DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
@@ -911,6 +929,24 @@ func (e JobImpactArtifactFailurePolicy) Valid() bool {
 	}
 }
 
+// Defines values for JobImpactCacheEntriesFailurePolicy.
+const (
+	JobImpactCacheEntriesFailurePolicyFail JobImpactCacheEntriesFailurePolicy = "fail"
+	JobImpactCacheEntriesFailurePolicyWarn JobImpactCacheEntriesFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the JobImpactCacheEntriesFailurePolicy enum.
+func (e JobImpactCacheEntriesFailurePolicy) Valid() bool {
+	switch e {
+	case JobImpactCacheEntriesFailurePolicyFail:
+		return true
+	case JobImpactCacheEntriesFailurePolicyWarn:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for JobImpactSourceEventCapabilitiesPermissionResolution.
 const (
 	JobImpactSourceEventCapabilitiesPermissionResolutionINVALIDEXPLICITPERMISSIONS JobImpactSourceEventCapabilitiesPermissionResolution = "INVALID_EXPLICIT_PERMISSIONS"
@@ -1250,6 +1286,24 @@ func (e JobAdmissionImpactArtifactFailurePolicy) Valid() bool {
 	case JobAdmissionImpactArtifactFailurePolicyFail:
 		return true
 	case JobAdmissionImpactArtifactFailurePolicyWarn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for JobAdmissionImpactCacheEntriesFailurePolicy.
+const (
+	JobAdmissionImpactCacheEntriesFailurePolicyFail JobAdmissionImpactCacheEntriesFailurePolicy = "fail"
+	JobAdmissionImpactCacheEntriesFailurePolicyWarn JobAdmissionImpactCacheEntriesFailurePolicy = "warn"
+)
+
+// Valid indicates whether the value is a known member of the JobAdmissionImpactCacheEntriesFailurePolicy enum.
+func (e JobAdmissionImpactCacheEntriesFailurePolicy) Valid() bool {
+	switch e {
+	case JobAdmissionImpactCacheEntriesFailurePolicyFail:
+		return true
+	case JobAdmissionImpactCacheEntriesFailurePolicyWarn:
 		return true
 	default:
 		return false
@@ -3046,6 +3100,21 @@ type DecisionTrace struct {
 			// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
 			ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
 
+			// CacheEntries Optional remote keyed dependency cache entries restored before workload launch and saved on exact-key miss for trusted jobs.
+			CacheEntries *[]struct {
+				// FailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+				FailurePolicy *DecisionTraceImpactInputsCacheEntriesFailurePolicy `json:"failure_policy,omitempty"`
+
+				// Key Exact remote cache key.
+				Key string `json:"key"`
+
+				// Paths Required workspace-relative paths archived and restored for this cache entry.
+				Paths []string `json:"paths"`
+
+				// RestoreKeys Optional ordered prefix fallback keys resolved newest-first on exact-key miss.
+				RestoreKeys *[]string `json:"restore_keys,omitempty"`
+			} `json:"cache_entries,omitempty"`
+
 			// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 			CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
 			Command            string  `json:"command"`
@@ -3167,6 +3236,9 @@ type DecisionTrace struct {
 
 // DecisionTraceImpactInputsArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 type DecisionTraceImpactInputsArtifactFailurePolicy string
+
+// DecisionTraceImpactInputsCacheEntriesFailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+type DecisionTraceImpactInputsCacheEntriesFailurePolicy string
 
 // DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution defines model for DecisionTrace.Impact.Inputs.SourceEvent.Capabilities.PermissionResolution.
 type DecisionTraceImpactInputsSourceEventCapabilitiesPermissionResolution string
@@ -3688,6 +3760,21 @@ type Job struct {
 		// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
 		ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
 
+		// CacheEntries Optional remote keyed dependency cache entries restored before workload launch and saved on exact-key miss for trusted jobs.
+		CacheEntries *[]struct {
+			// FailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+			FailurePolicy *JobImpactCacheEntriesFailurePolicy `json:"failure_policy,omitempty"`
+
+			// Key Exact remote cache key.
+			Key string `json:"key"`
+
+			// Paths Required workspace-relative paths archived and restored for this cache entry.
+			Paths []string `json:"paths"`
+
+			// RestoreKeys Optional ordered prefix fallback keys resolved newest-first on exact-key miss.
+			RestoreKeys *[]string `json:"restore_keys,omitempty"`
+		} `json:"cache_entries,omitempty"`
+
 		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
 		Command            string  `json:"command"`
@@ -3869,6 +3956,9 @@ type JobHandoffMode string
 // JobImpactArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 type JobImpactArtifactFailurePolicy string
 
+// JobImpactCacheEntriesFailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+type JobImpactCacheEntriesFailurePolicy string
+
 // JobImpactSourceEventCapabilitiesPermissionResolution defines model for Job.Impact.SourceEvent.Capabilities.PermissionResolution.
 type JobImpactSourceEventCapabilitiesPermissionResolution string
 
@@ -3948,6 +4038,21 @@ type JobAdmission struct {
 
 		// ArtifactPaths Optional workspace-relative artifact paths or globs collected and uploaded after command exit.
 		ArtifactPaths *[]string `json:"artifact_paths,omitempty"`
+
+		// CacheEntries Optional remote keyed dependency cache entries restored before workload launch and saved on exact-key miss for trusted jobs.
+		CacheEntries *[]struct {
+			// FailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+			FailurePolicy *JobAdmissionImpactCacheEntriesFailurePolicy `json:"failure_policy,omitempty"`
+
+			// Key Exact remote cache key.
+			Key string `json:"key"`
+
+			// Paths Required workspace-relative paths archived and restored for this cache entry.
+			Paths []string `json:"paths"`
+
+			// RestoreKeys Optional ordered prefix fallback keys resolved newest-first on exact-key miss.
+			RestoreKeys *[]string `json:"restore_keys,omitempty"`
+		} `json:"cache_entries,omitempty"`
 
 		// CheckoutFetchDepth Exact portable checkout fetch depth. Zero means full branch/tag history; absent legacy impact means the runner depth-one default.
 		CheckoutFetchDepth *int    `json:"checkout_fetch_depth,omitempty"`
@@ -4083,6 +4188,9 @@ type JobAdmissionHandoffMode string
 
 // JobAdmissionImpactArtifactFailurePolicy Policy applied when artifact collection or upload fails (defaults to warn).
 type JobAdmissionImpactArtifactFailurePolicy string
+
+// JobAdmissionImpactCacheEntriesFailurePolicy Policy applied when cache restore or save fails (defaults to warn).
+type JobAdmissionImpactCacheEntriesFailurePolicy string
 
 // JobAdmissionImpactSourceEventCapabilitiesPermissionResolution defines model for JobAdmission.Impact.SourceEvent.Capabilities.PermissionResolution.
 type JobAdmissionImpactSourceEventCapabilitiesPermissionResolution string
@@ -11245,116 +11353,6 @@ func (c *Client) DeleteWebhookDestination(ctx context.Context, id string, params
 // Corresponds with GET /v1/control/webhooks/out/{id} (the `GetWebhookDestination` operationId).
 func (c *Client) GetWebhookDestination(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetWebhookDestinationRequest(c.Server, id)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// PutWebhookDestinationWithBody Put Webhook Destination
-//
-// Put Webhook Destination.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with PUT /v1/control/webhooks/out/{id} (the `PutWebhookDestination` operationId).
-func (c *Client) PutWebhookDestinationWithBody(ctx context.Context, id string, params *PutWebhookDestinationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPutWebhookDestinationRequestWithBody(c.Server, id, params, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// PutWebhookDestination Put Webhook Destination
-//
-// Put Webhook Destination.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with PUT /v1/control/webhooks/out/{id} (the `PutWebhookDestination` operationId).
-func (c *Client) PutWebhookDestination(ctx context.Context, id string, params *PutWebhookDestinationParams, body PutWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPutWebhookDestinationRequest(c.Server, id, params, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// PreviewWebhookDestinationWithBody Preview Outbound Webhook Connector Template
-//
-// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
-func (c *Client) PreviewWebhookDestinationWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPreviewWebhookDestinationRequestWithBody(c.Server, id, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// PreviewWebhookDestination Preview Outbound Webhook Connector Template
-//
-// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
-func (c *Client) PreviewWebhookDestination(ctx context.Context, id string, body PreviewWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPreviewWebhookDestinationRequest(c.Server, id, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// TestWebhookDestination Test Webhook Destination
-//
-// Send a synchronous signed webhook.ping probe to an outbound webhook destination without writing to the dead-letter queue.
-//
-// Corresponds with POST /v1/control/webhooks/out/{id}/test (the `TestWebhookDestination` operationId).
-func (c *Client) TestWebhookDestination(ctx context.Context, id string, params *TestWebhookDestinationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewTestWebhookDestinationRequest(c.Server, id, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetIdentity Get Identity
-//
-// Get Identity.
-//
-// Corresponds with GET /v1/control/whoami (the `GetIdentity` operationId).
-func (c *Client) GetIdentity(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetIdentityRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
