@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/ilbreplay"
 )
 
 func buildTestReplayJSONL(t *testing.T) string {
@@ -139,9 +140,9 @@ func buildTestReplayJSONL(t *testing.T) string {
 
 func TestRunReplayDeterministicAndSafetyChecked(t *testing.T) {
 	raw := buildTestReplayJSONL(t)
-	bundle, err := LoadReplayBundle(strings.NewReader(raw))
+	bundle, err := ilbreplay.LoadBundle(strings.NewReader(raw))
 	if err != nil {
-		t.Fatalf("LoadReplayBundle: %v", err)
+		t.Fatalf("ilbreplay.LoadBundle: %v", err)
 	}
 	pol := DefaultPolicy()
 	res1, err := RunReplay(pol, bundle)
@@ -194,7 +195,7 @@ func TestLoadReplayBundleFileAndValidationErrors(t *testing.T) {
 		{"unknown_kind", `{"schema_version":"1.0","kind":"weird"}` + "\n"},
 	}
 	for _, tc := range badCases {
-		if _, err := LoadReplayBundle(strings.NewReader(tc.input)); err == nil {
+		if _, err := ilbreplay.LoadBundle(strings.NewReader(tc.input)); err == nil {
 			t.Errorf("case %s: expected error, got nil", tc.name)
 		}
 	}
