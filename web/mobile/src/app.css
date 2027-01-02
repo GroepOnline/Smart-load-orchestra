@@ -85,7 +85,9 @@ button {
   border: 1px solid rgba(191, 199, 210, 0.6);
   border-radius: 12px;
   padding: 16px;
-  transition: transform 0.15s ease, border-color 0.15s ease;
+  transition:
+    transform 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .card-interactive:hover {
@@ -161,7 +163,9 @@ button {
   border: 1px solid rgba(191, 199, 210, 0.7);
   background: var(--surface-lowest);
   color: var(--on-surface-variant);
-  transition: transform 0.15s ease, background-color 0.15s ease;
+  transition:
+    transform 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .filter-pill:active {
@@ -222,8 +226,12 @@ button {
 }
 
 @keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .spinning {

@@ -1,16 +1,13 @@
-import { defineConfig } from "vite";
-import { svelte } from "@sveltejs/vite-plugin-svelte";
 import path from "node:path";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+import { defineConfig } from "vite";
 
 export default defineConfig({
   base: "/app/",
   plugins: [svelte()],
   resolve: {
     alias: {
-      "@groeponline/orchestra-sdk": path.resolve(
-        import.meta.dirname,
-        "../../packages/orchestra-sdk/dist/index.js",
-      ),
+      "@groeponline/orchestra-sdk": path.resolve(import.meta.dirname, "../../packages/orchestra-sdk/dist/index.js"),
     },
   },
   build: {

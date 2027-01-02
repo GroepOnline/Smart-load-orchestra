@@ -451,6 +451,70 @@ func TestRunMakefilePhasesFailsClosedWhenMobileUIManifestMissing(t *testing.T) {
 	assertRunMakefilePhasesFailsClosedWhenManifestMissing(t, "verify-mobile-ui", "mobile_dir_without_manifest", "web/mobile/package.json is required", "web", "mobile")
 }
 
+func TestRunMobileUIDirect(t *testing.T) {
+	t.Run("absent_dir_skips", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		ran, err := runMobileUIDirect(t.TempDir(), os.Environ(), &stdout, &stderr)
+		if err != nil || ran {
+			t.Fatalf("runMobileUIDirect() = (%v, %v), want (false, nil)", ran, err)
+		}
+	})
+
+	t.Run("missing_manifest_fails_closed", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "web", "mobile"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		ran, err := runMobileUIDirect(root, os.Environ(), &stdout, &stderr)
+		if ran || err == nil || !strings.Contains(err.Error(), "web/mobile/package.json is required") {
+			t.Fatalf("runMobileUIDirect() = (%v, %v), want missing manifest error", ran, err)
+		}
+	})
+
+	t.Run("runs_ci_lint_check_build_test", func(t *testing.T) {
+		root := t.TempDir()
+		mobileDir := filepath.Join(root, "web", "mobile")
+		if err := os.MkdirAll(mobileDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(mobileDir, "package.json"), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		binDir := t.TempDir()
+		logFile := filepath.Join(root, "npm.log")
+		stub := "#!/bin/sh\necho \"$*\" >> \"" + logFile + "\"\n"
+		if err := os.WriteFile(filepath.Join(binDir, "npm"), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+		var stdout, stderr bytes.Buffer
+		ran, err := runMobileUIDirect(root, os.Environ(), &stdout, &stderr)
+		if err != nil || !ran {
+			t.Fatalf("runMobileUIDirect() = (%v, %v), want (true, nil), stderr=%s", ran, err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "PASS: verify-mobile-ui") {
+			t.Fatalf("expected PASS: verify-mobile-ui in stdout, got %q", stdout.String())
+		}
+		logged, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantSteps := []string{
+			"ci --ignore-scripts --no-audit --no-fund",
+			"run lint",
+			"run check",
+			"run build",
+			"test",
+		}
+		for _, want := range wantSteps {
+			if !strings.Contains(string(logged), want) {
+				t.Errorf("expected npm invocation %q in log:\n%s", want, string(logged))
+			}
+		}
+	})
+}
+
 func commitTempRepoChanges(t *testing.T, dir, msg string) {
 	t.Helper()
 	for _, args := range [][]string{{"add", "."}, {"commit", "-m", msg}} {

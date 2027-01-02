@@ -141,3 +141,95 @@ func TestPresignCacheBatchFailsClosedOnMissingProfile(t *testing.T) {
 		t.Fatalf("expected 404 fail-closed when execution profile is missing, got %d body=%s", res.Code, res.Body.String())
 	}
 }
+
+func TestUntrustedJobGetsReadOnlyCacheModeAndDeniesPutPresign(t *testing.T) {
+	env := newNodeTestEnv(t)
+	poolID, sysID := env.createSystem(t, domain.SystemOnline)
+	untrustedJobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-untrusted-cache", "untrusted", true, nil)
+	trustedJobID, _ := seedAttemptPolicyEntities(t, env, poolID, "tenant-trusted-cache", "trusted", true, nil)
+	updateProfileCacheBinding(t, env, jobProfileID(t, env, untrustedJobID), "shared", nil)
+	updateProfileCacheBinding(t, env, jobProfileID(t, env, trustedJobID), "shared", nil)
+	cs := saveCacheStoreEntity(t, env, "untrusted-ro-store", 300)
+	updatePoolCacheStore(t, env, poolID, &cs.ID)
+
+	presignCalled := atomic.Int32{}
+	env.svc.deps.CachePresigner = &stubCachePresigner{
+		fn: func(_ context.Context, in CachePresignBatchInput) ([]PresignedCacheItem, error) {
+			presignCalled.Add(1)
+			out := make([]PresignedCacheItem, len(in.Items))
+			for i, item := range in.Items {
+				out[i] = PresignedCacheItem{
+					Key:    item.Key,
+					Method: item.Method,
+					URL:    "https://cache.example.test/signed/" + item.Key,
+				}
+			}
+			return out, nil
+		},
+	}
+
+	h := testHandler(t, env, sysID)
+
+	// Trusted job receives mode: "read_write".
+	trustedAtt := claimTestAttemptHTTP(t, env, h, poolID, sysID, trustedJobID, "claim-trusted-ro-check")
+	trustedJobRes := doJSON(t, h, http.MethodGet, "/v1/node/attempts/"+trustedAtt.ID+"/job", nil, nil)
+	if trustedJobRes.Code != http.StatusOK {
+		t.Fatalf("GET trusted attempt job status=%d body=%s", trustedJobRes.Code, trustedJobRes.Body.String())
+	}
+	var trustedJob AttemptJob
+	if err := json.Unmarshal(trustedJobRes.Body.Bytes(), &trustedJob); err != nil {
+		t.Fatal(err)
+	}
+	if trustedJob.Cache == nil || trustedJob.Cache.Mode != "read_write" {
+		t.Fatalf("expected trusted job cache mode read_write, got %+v", trustedJob.Cache)
+	}
+
+	// Untrusted job receives mode: "read_only".
+	untrustedAtt := claimTestAttemptHTTP(t, env, h, poolID, sysID, untrustedJobID, "claim-untrusted-ro-check")
+	untrustedJobRes := doJSON(t, h, http.MethodGet, "/v1/node/attempts/"+untrustedAtt.ID+"/job", nil, nil)
+	if untrustedJobRes.Code != http.StatusOK {
+		t.Fatalf("GET untrusted attempt job status=%d body=%s", untrustedJobRes.Code, untrustedJobRes.Body.String())
+	}
+	var untrustedJob AttemptJob
+	if err := json.Unmarshal(untrustedJobRes.Body.Bytes(), &untrustedJob); err != nil {
+		t.Fatal(err)
+	}
+	if untrustedJob.Cache == nil || untrustedJob.Cache.Mode != "read_only" {
+		t.Fatalf("expected untrusted job cache mode read_only, got %+v", untrustedJob.Cache)
+	}
+
+	presignPath := "/v1/node/attempts/" + untrustedAtt.ID + "/cache/presign"
+
+	// Untrusted PUT presign -> HTTP 403 Forbidden (presigner not invoked).
+	putRes := doJSON(t, h, http.MethodPost, presignPath, map[string]any{
+		"items": []map[string]any{
+			{"key": "gocache/v1/action/0123456789abcdef", "method": "GET"},
+			{"key": "gocache/v1/output/fedcba9876543210", "method": "PUT"},
+		},
+	}, map[string]string{
+		"Idempotency-Key": "untrusted-put-deny",
+		"X-Fence-Token":   strconv.FormatInt(untrustedAtt.FenceToken, 10),
+	})
+	if putRes.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for untrusted PUT presign, got %d body=%s", putRes.Code, putRes.Body.String())
+	}
+	if presignCalled.Load() != 0 {
+		t.Fatalf("presigner must not be invoked for denied untrusted PUT, called=%d", presignCalled.Load())
+	}
+
+	// Untrusted GET presign -> HTTP 200 OK.
+	getRes := doJSON(t, h, http.MethodPost, presignPath, map[string]any{
+		"items": []map[string]any{
+			{"key": "gocache/v1/action/0123456789abcdef", "method": "GET"},
+		},
+	}, map[string]string{
+		"Idempotency-Key": "untrusted-get-allow",
+		"X-Fence-Token":   strconv.FormatInt(untrustedAtt.FenceToken, 10),
+	})
+	if getRes.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for untrusted GET presign, got %d body=%s", getRes.Code, getRes.Body.String())
+	}
+	if presignCalled.Load() != 1 {
+		t.Fatalf("expected presigner to be invoked once for untrusted GET, called=%d", presignCalled.Load())
+	}
+}

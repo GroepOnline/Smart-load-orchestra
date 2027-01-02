@@ -16,9 +16,6 @@ import (
 func TestControlCmdValidationAndErrorPaths(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/v1/control/event-triggers/trg_rev":
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"id":"trg_rev","revision":5}`))
 		case "/v1/control/webhooks/out/sub_rev":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"sub_rev","revision":6}`))
@@ -37,12 +34,7 @@ func TestControlCmdValidationAndErrorPaths(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	// Help and usage paths
-	for _, args := range [][]string{{"--help"}, {"list", "--help"}, {"get", "--help"}, {"create", "--help"}, {"update", "--help"}, {"delete", "--help"}} {
-		if err := runner.EventTriggerCommand()(context.Background(), args, nil, &stdout, &stderr); err != nil {
-			t.Fatalf("event-trigger %v: %v", args, err)
-		}
-	}
-	for _, args := range [][]string{{"--help"}, {"list", "--help"}, {"get", "--help"}, {"create", "--help"}, {"update", "--help"}, {"delete", "--help"}, {"test", "--help"}} {
+	for _, args := range [][]string{{"create", "--help"}, {"update", "--help"}, {"delete", "--help"}} {
 		if err := runner.WebhookCommand()(context.Background(), args, nil, &stdout, &stderr); err != nil {
 			t.Fatalf("webhook %v: %v", args, err)
 		}
@@ -58,52 +50,26 @@ func TestControlCmdValidationAndErrorPaths(t *testing.T) {
 	}
 
 	// Missing / unknown subcommands & arg validation
-	etErrCases := [][]string{
+	whErrCases := [][]string{
 		{},
 		{"nope"},
-		{"list", "extra"},
-		{"list", "--cursor", "  "},
-		{"get"},
-		{"get", "../bad"},
+		{"--endpoint", srv.URL},
+		{"list"},
+		{"get", "sub_1"},
+		{"test", "sub_1"},
 		{"create", "extra"},
 		{"create"},
 		{"create", "-f", "-", "--idempotency-key", " "},
 		{"update"},
 		{"update", "../bad", "-f", "-", "--if-match", "rev-1"},
-		{"update", "trg_1"},
-		{"update", "trg_1", "-f", "-"},
-		{"update", "trg_1", "-f", "-", "--if-match", "   "},
-		{"delete"},
-		{"delete", "../bad", "--yes"},
-		{"delete", "trg_rev", "--dry-run", "--if-match", "rev-99"},
-		{"delete", "trg_rev", "--dry-run", "--if-match", "bad-etag"},
-	}
-	for _, args := range etErrCases {
-		if err := runner.EventTriggerCommand()(context.Background(), args, strings.NewReader(`{}`), &stdout, &stderr); err == nil {
-			t.Errorf("event-trigger %v: expected error", args)
-		}
-	}
-
-	whErrCases := [][]string{
-		{},
-		{"nope"},
-		{"--endpoint", srv.URL},
-		{"list", "extra"},
-		{"list", "--cursor", " "},
-		{"get"},
-		{"get", "../bad"},
-		{"create", "extra"},
-		{"create"},
-		{"update"},
 		{"update", "sub_1"},
 		{"update", "sub_1", "-f", "-"},
+		{"update", "sub_1", "-f", "-", "--if-match", "   "},
 		{"delete"},
+		{"delete", "../bad", "--yes"},
 		{"delete", "sub_1"},
 		{"delete", "sub_rev", "--dry-run", "--if-match", "rev-99"},
 		{"delete", "sub_rev", "--dry-run", "--if-match", "bad"},
-		{"test"},
-		{"test", "../bad"},
-		{"test", "sub_1", "--idempotency-key", " "},
 	}
 	for _, args := range whErrCases {
 		if err := runner.WebhookCommand()(context.Background(), args, strings.NewReader(`{}`), &stdout, &stderr); err == nil {
@@ -147,11 +113,7 @@ func TestControlCmdServerErrorsAndHelpers(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	// 503 should include replay hint on generated key
-	err := runner.EventTriggerCommand()(context.Background(), []string{"create", "-f", "-"}, strings.NewReader(`{"event_source":"webhook"}`), &stdout, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "--idempotency-key") {
-		t.Fatalf("event-trigger create 503 err = %v, want replay hint", err)
-	}
-	err = runner.WebhookCommand()(context.Background(), []string{"create", "-f", "-"}, strings.NewReader(`{"endpoint":"https://example.test"}`), &stdout, &stderr)
+	err := runner.WebhookCommand()(context.Background(), []string{"create", "-f", "-"}, strings.NewReader(`{"endpoint":"https://example.test"}`), &stdout, &stderr)
 	if err == nil || !strings.Contains(err.Error(), "--idempotency-key") {
 		t.Fatalf("webhook create 503 err = %v, want replay hint", err)
 	}
@@ -162,24 +124,6 @@ func TestControlCmdServerErrorsAndHelpers(t *testing.T) {
 	err = runner.JobRetrySubgraph(context.Background(), []string{"job_1"}, nil, &stdout, &stderr)
 	if err == nil || !strings.Contains(err.Error(), "--idempotency-key") {
 		t.Fatalf("job retry-subgraph 503 err = %v, want replay hint", err)
-	}
-	if err := runner.EventTriggerCommand()(context.Background(), []string{"list"}, nil, &stdout, &stderr); err == nil {
-		t.Fatal("event-trigger list 503: expected error")
-	}
-	if err := runner.EventTriggerCommand()(context.Background(), []string{"get", "trg_1"}, nil, &stdout, &stderr); err == nil {
-		t.Fatal("event-trigger get 503: expected error")
-	}
-	if err := runner.EventTriggerCommand()(context.Background(), []string{"update", "trg_1", "-f", "-", "--if-match", "rev-1"}, strings.NewReader(`{}`), &stdout, &stderr); err == nil {
-		t.Fatal("event-trigger update 503: expected error")
-	}
-	if err := runner.EventTriggerCommand()(context.Background(), []string{"delete", "trg_1", "--yes", "--if-match", "rev-1"}, nil, &stdout, &stderr); err == nil {
-		t.Fatal("event-trigger delete 503: expected error")
-	}
-	if err := runner.WebhookCommand()(context.Background(), []string{"list"}, nil, &stdout, &stderr); err == nil {
-		t.Fatal("webhook list 503: expected error")
-	}
-	if err := runner.WebhookCommand()(context.Background(), []string{"get", "sub_1"}, nil, &stdout, &stderr); err == nil {
-		t.Fatal("webhook get 503: expected error")
 	}
 	if err := runner.WebhookCommand()(context.Background(), []string{"update", "sub_1", "-f", "-", "--if-match", "rev-1"}, strings.NewReader(`{}`), &stdout, &stderr); err == nil {
 		t.Fatal("webhook update 503: expected error")
@@ -240,7 +184,7 @@ func TestControlCmdResponseErrorRedactsCredentialsAndTokens(t *testing.T) {
 	}))
 
 	var stdout, stderr bytes.Buffer
-	err := runner.EventTriggerCommand()(context.Background(), []string{"list"}, nil, &stdout, &stderr)
+	err := runner.WebhookCommand()(context.Background(), []string{"update", "sub_1", "-f", "-", "--if-match", "rev-1"}, strings.NewReader(`{}`), &stdout, &stderr)
 	if err == nil {
 		t.Fatal("expected error on 401 response")
 	}
@@ -274,8 +218,8 @@ func TestControlCmdSuccessBodyRedactsTokensAndJSONHeaders(t *testing.T) {
 
 	runner := newTestRunner(t, srv)
 	var stdout, stderr bytes.Buffer
-	if err := runner.EventTriggerCommand()(context.Background(), []string{"list"}, nil, &stdout, &stderr); err != nil {
-		t.Fatalf("list: %v", err)
+	if err := runner.WebhookCommand()(context.Background(), []string{"update", "sub_1", "-f", "-", "--if-match", "rev-1"}, strings.NewReader(`{}`), &stdout, &stderr); err != nil {
+		t.Fatalf("webhook update: %v", err)
 	}
 	out := stdout.String()
 	for _, secret := range []string{bearerToken, dpopToken, basicAuth, jsonAPIKey} {
@@ -326,7 +270,7 @@ func TestControlCmdResponseErrorTruncatesAtValidUTF8Boundary(t *testing.T) {
 
 	runner := newTestRunner(t, srv)
 	var stdout, stderr bytes.Buffer
-	err := runner.EventTriggerCommand()(context.Background(), []string{"list"}, nil, &stdout, &stderr)
+	err := runner.WebhookCommand()(context.Background(), []string{"update", "sub_1", "-f", "-", "--if-match", "rev-1"}, strings.NewReader(`{}`), &stdout, &stderr)
 	if err == nil {
 		t.Fatal("expected error on 502 response")
 	}
