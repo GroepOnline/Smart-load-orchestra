@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
@@ -40,6 +41,48 @@ func (f Fence) Expired(now time.Time) bool {
 
 type fenceContextKey struct{}
 
+type liveFence struct {
+	current atomic.Pointer[Fence]
+}
+
+func newLiveFence(initial Fence) *liveFence {
+	cell := &liveFence{}
+	f := initial
+	cell.current.Store(&f)
+	return cell
+}
+
+func (l *liveFence) load() (Fence, bool) {
+	if l == nil {
+		return Fence{}, false
+	}
+	f := l.current.Load()
+	if f == nil {
+		return Fence{}, false
+	}
+	return *f, f.Valid()
+}
+
+func (l *liveFence) updateExpiry(token int64, expiresAt time.Time) {
+	if l == nil {
+		return
+	}
+	cur := l.current.Load()
+	if cur == nil || cur.Token != token {
+		return
+	}
+	updated := *cur
+	updated.ExpiresAt = expiresAt
+	l.current.Store(&updated)
+}
+
+func withLiveFence(ctx context.Context, cell *liveFence) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, fenceContextKey{}, cell)
+}
+
 // WithFence returns a derived context carrying the active worker lease Fence.
 func WithFence(ctx context.Context, fence Fence) context.Context {
 	if ctx == nil {
@@ -53,8 +96,14 @@ func FenceFromContext(ctx context.Context) (Fence, bool) {
 	if ctx == nil {
 		return Fence{}, false
 	}
-	f, ok := ctx.Value(fenceContextKey{}).(Fence)
-	return f, ok && f.Valid()
+	switch v := ctx.Value(fenceContextKey{}).(type) {
+	case *liveFence:
+		return v.load()
+	case Fence:
+		return v, v.Valid()
+	default:
+		return Fence{}, false
+	}
 }
 
 // FenceVerifier authoritatively validates that a lease key is still held by
@@ -64,11 +113,10 @@ type FenceVerifier interface {
 	Verify(ctx context.Context, key, holderID string, fenceToken int64) error
 }
 
-// VerifyContextFence validates the active Fence in ctx. When verifier is
-// non-nil, expiration and ownership checks are delegated authoritatively to
-// verifier.Verify; when verifier is nil, local fence expiration fails closed.
-// If ctx carries no Fence, VerifyContextFence returns ctx's cancellation cause
-// (or nil).
+// VerifyContextFence validates the active Fence in ctx against now (when
+// non-zero) and, when verifier is non-nil, authoritatively against the backing
+// lease store. If ctx carries no Fence, VerifyContextFence returns ctx's
+// cancellation cause (or nil).
 func VerifyContextFence(ctx context.Context, verifier FenceVerifier, now time.Time) error {
 	if ctx == nil {
 		return nil
@@ -80,17 +128,16 @@ func VerifyContextFence(ctx context.Context, verifier FenceVerifier, now time.Ti
 	if !ok {
 		return nil
 	}
-	if verifier == nil {
-		if !now.IsZero() && fence.Expired(now) {
-			return fmt.Errorf("%w: fence expired for %s token %d", ErrLeaseLost, fence.Key, fence.Token)
-		}
-		return nil
+	if !now.IsZero() && fence.Expired(now) {
+		return fmt.Errorf("%w: fence expired for %s token %d", ErrLeaseLost, fence.Key, fence.Token)
 	}
-	if err := verifier.Verify(ctx, fence.Key, fence.HolderID, fence.Token); err != nil {
-		if isLeaseLost(err) {
-			return fmt.Errorf("%w: %w", ErrLeaseLost, err)
+	if verifier != nil {
+		if err := verifier.Verify(ctx, fence.Key, fence.HolderID, fence.Token); err != nil {
+			if isLeaseLost(err) {
+				return fmt.Errorf("%w: %w", ErrLeaseLost, err)
+			}
+			return err
 		}
-		return err
 	}
 	return nil
 }

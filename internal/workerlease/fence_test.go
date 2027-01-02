@@ -52,12 +52,17 @@ func TestFenceContextAndVerification(t *testing.T) {
 		t.Fatalf("valid fence failed verification: %v", err)
 	}
 
-	// Non-nil verifier delegates authoritative expiration to verifier.Verify
-	// instead of short-circuiting on a stale local Fence.ExpiresAt snapshot.
-	if err := workerlease.VerifyContextFence(ctx, stubFenceVerifier{}, now.Add(20*time.Second)); err != nil {
-		t.Fatalf("authoritative verifier should override stale local ExpiresAt: %v", err)
+	// Non-zero now fails closed on an expired static fence even with a verifier.
+	if err := workerlease.VerifyContextFence(ctx, stubFenceVerifier{}, now.Add(20*time.Second)); !errors.Is(err, workerlease.ErrLeaseLost) {
+		t.Fatalf("expired fence with non-zero now err = %v; want ErrLeaseLost", err)
 	}
-	if err := workerlease.VerifyContextFence(ctx, stubFenceVerifier{err: domain.ErrLeaseExpired}, now.Add(20*time.Second)); !errors.Is(err, workerlease.ErrLeaseLost) || !errors.Is(err, domain.ErrLeaseExpired) {
+
+	// Zero now delegates authoritative expiration to verifier.Verify (used by
+	// Coordinator.NewFenceGuard after local deadline validation).
+	if err := workerlease.VerifyContextFence(ctx, stubFenceVerifier{}, time.Time{}); err != nil {
+		t.Fatalf("authoritative verifier with zero now should pass: %v", err)
+	}
+	if err := workerlease.VerifyContextFence(ctx, stubFenceVerifier{err: domain.ErrLeaseExpired}, time.Time{}); !errors.Is(err, workerlease.ErrLeaseLost) || !errors.Is(err, domain.ErrLeaseExpired) {
 		t.Fatalf("authoritative expiry err = %v; want ErrLeaseLost + ErrLeaseExpired", err)
 	}
 

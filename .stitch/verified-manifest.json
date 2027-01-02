@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "e331d8ddbace32b6a2948769a2261abe43b9779d",
-  "base_tree_sha": "b052c64b3b29bd7cb04e559d326db4098dedb64d",
-  "diff_digest_sha256": "0dda4c2cc131d96646000f05899ba2f3b8be9da3121451544d84de8798c0be9a",
+  "base_sha": "81babd819d497caee756115a3f57df8197ffaf9b",
+  "base_tree_sha": "e04f6380e66495724372d82a4d744a6a7a63bac5",
+  "diff_digest_sha256": "87e74f6119852a895092c6bd1c9760778403ac744e878eaae7ad4f96120593f3",
   "checks": [
     "verify-gate"
   ],
@@ -50,7 +50,7 @@
     {
       "path": "internal/serverapp/worker_lease_fencing_test.go",
       "status": "M",
-      "sha256": "69e4288387bb4347e46691e6e1caff89acaf89926f2963741dfdd38c185cee32"
+      "sha256": "8d4ae27ab673bbb3b101214ccc280b3faf8ccb921d4781ffddc272693f51d33c"
     },
     {
       "path": "internal/serverapp/worker_leases_test.go",
@@ -75,27 +75,27 @@
     {
       "path": "internal/workerlease/coordinator.go",
       "status": "M",
-      "sha256": "36952feb2ee8f68e79f7f0b2ef674793fc8e3e81f468267feb31848f4121a643"
+      "sha256": "c261cc1e5f46330ad9ed8681ef651e506bfb707d32489ab5b83fd50a70c70817"
     },
     {
       "path": "internal/workerlease/fence.go",
       "status": "M",
-      "sha256": "e8ff9afc8f0719dcdb0d7c97e285bb2c9cf39a24609088c4331fac25ab93a850"
+      "sha256": "99ed9a965729d26b4f54d562f427bf09aab4533a9f2bc9285d71ade612024eef"
     },
     {
       "path": "internal/workerlease/fence_test.go",
       "status": "M",
-      "sha256": "183c989d42a0e3ab67a25b2f4ca2a5cea25da40fd4bbc98264c9875d34eeff85"
+      "sha256": "24067a854b1654f16871b946aa768a51fe2439f2e6c1b30cd9b1336bb9a6caac"
     },
     {
       "path": "internal/workerlease/heartbeat_helpers_test.go",
       "status": "M",
-      "sha256": "27452dc69d43dc88cbd87daba687a91e50837425d079e60c219cff2dab1dd825"
+      "sha256": "6c2ec23402bffff9f1ae8b13a06862e203e3d5ae41d3946d365ba89fd1e6e1ed"
     },
     {
       "path": "internal/workerlease/heartbeat_test.go",
       "status": "M",
-      "sha256": "a7ee7016aefb94e74eb50fd3062f434e9202c684f7d5478adad5d4257dbe4027"
+      "sha256": "1644c3f024eb6d3898a2a8e8cc66d55f659f9da2942d5db064623546e961cecd"
     }
   ],
   "proof_artifacts": [

@@ -348,3 +348,99 @@ func TestCoordinatorBoundGuardLongRenewedPassAndFailover(t *testing.T) {
 		t.Fatalf("stale leader-a executed after failover: counts = (%d, %d); want (1, 1)", reaper.eventCalls.Load(), reaper.traceCalls.Load())
 	}
 }
+
+func TestRenewedWorkerPassExceedingTwoLeaseWindowsPassesFenceGuard(t *testing.T) {
+	specs := make([]redistest.ScriptSpec, 0, len(redisstore.Scripts)+len(redisstore.ControlScripts))
+	for _, s := range redisstore.Scripts {
+		specs = append(specs, redistest.ScriptSpec{Name: s.Name, SHA: s.SHA})
+	}
+	for _, s := range redisstore.ControlScripts {
+		specs = append(specs, redistest.ScriptSpec{Name: s.Name, SHA: s.SHA})
+	}
+	srv := redistest.NewServer(t, specs...)
+	client := redis.NewClient(&redis.Options{Addr: srv.Addr})
+	t.Cleanup(func() { _ = client.Close() })
+
+	leaseStore, err := redisstore.NewExclusiveLeaseStore(redisstore.NewStandalonePin(client), systemClock{}, redisstore.Pin{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics := workerlease.NewMetrics()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	leaseWindow := 180 * time.Millisecond
+
+	coord, err := workerlease.New(leaseStore, workerlease.Config{
+		Key:         workerlease.KeyControlMaintenance,
+		HolderID:    "leader-a",
+		LeaseWindow: leaseWindow,
+		Logger:      logger,
+		Metrics:     metrics,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = coord.Release(context.Background()) }()
+
+	guard := workerlease.NewFenceGuard(leaseStore, metrics, logger, "mutation_journal_maintenance")
+	var completedSteps atomic.Int32
+	var initialExpiry, finalExpiry time.Time
+
+	ran := coord.RunIfLeader(context.Background(), func(passCtx context.Context) {
+		f0, ok := workerlease.FenceFromContext(passCtx)
+		if !ok {
+			t.Error("missing initial fence in passCtx")
+			return
+		}
+		initialExpiry = f0.ExpiresAt
+		steps := make([]guardedMaintenanceStep, 3)
+		for i := range steps {
+			steps[i] = guardedMaintenanceStep{
+				failMsg: "step failed",
+				run: func(stepCtx context.Context) error {
+					time.Sleep(140 * time.Millisecond)
+					if !workerlease.CheckGuard(stepCtx, guard) {
+						return workerlease.ErrLeaseLost
+					}
+					completedSteps.Add(1)
+					return nil
+				},
+			}
+		}
+		runGuardedMaintenanceSteps(passCtx, guard, logger, steps)
+		if !workerlease.CheckGuard(passCtx, guard) {
+			t.Error("final CheckGuard failed after >2 renewed lease windows")
+		}
+		if fEnd, ok := workerlease.FenceFromContext(passCtx); ok {
+			finalExpiry = fEnd.ExpiresAt
+		}
+	})
+	if !ran {
+		t.Fatal("leader-a failed to run guarded pass")
+	}
+	if got := completedSteps.Load(); got != 3 {
+		t.Fatalf("completedSteps = %d; want 3", got)
+	}
+	if !finalExpiry.After(initialExpiry) {
+		t.Fatalf("expected live fence expiry to advance: initial=%v final=%v", initialExpiry, finalExpiry)
+	}
+
+	var prom strings.Builder
+	metrics.WritePrometheus(context.Background(), &prom)
+	if strings.Contains(prom.String(), `chef_orchestrator_worker_lease_fence_rejections_total{lease_key="worker:control:maintenance",boundary="mutation_journal_maintenance"}`) {
+		t.Fatalf("unexpected fence rejection recorded for actively renewed pass:\n%s", prom.String())
+	}
+
+	// Unrenewed static expired fence still fails CheckGuard with ErrLeaseLost and records rejection.
+	expiredCtx := workerlease.WithFence(context.Background(), workerlease.Fence{
+		Key:       workerlease.KeyControlMaintenance,
+		HolderID:  "leader-a",
+		Token:     coord.FenceToken(),
+		ExpiresAt: time.Now().UTC().Add(-time.Second),
+	})
+	if workerlease.CheckGuard(expiredCtx, guard) {
+		t.Fatal("expected CheckGuard to reject expired unrenewed fence")
+	}
+	if err := guard(expiredCtx); !errors.Is(err, workerlease.ErrLeaseLost) {
+		t.Fatalf("expired guard err = %v; want ErrLeaseLost", err)
+	}
+}

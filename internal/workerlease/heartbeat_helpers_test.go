@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -245,4 +246,17 @@ func (s *hookedLeaseStore) Verify(_ context.Context, key, holderID string, fence
 		return domain.ErrLeaseExpired
 	}
 	return nil
+}
+
+func waitForContextFenceExpiry(ctx context.Context, t testing.TB, want time.Time) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if got, ok := workerlease.FenceFromContext(ctx); ok && got.ExpiresAt.Equal(want) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	got, ok := workerlease.FenceFromContext(ctx)
+	t.Fatalf("FenceFromContext = (%+v, %v); want ExpiresAt=%v", got, ok, want)
 }

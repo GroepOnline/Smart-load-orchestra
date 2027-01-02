@@ -217,6 +217,7 @@ func (c *Coordinator) tryRenewExisting(ctx context.Context, fence int64) (ok, lo
 		if c.held && c.fence == fence {
 			c.expiresAt = expiresAt
 			c.localDeadline = c.computeLocalDeadline(monoNow, expiresAt)
+			c.updateActivePassExpiryLocked(fence, expiresAt)
 			if c.loopHeartbeatActive || c.activePass != nil {
 				c.armDeadlineTimerLocked()
 			}
@@ -325,7 +326,8 @@ func (c *Coordinator) RunIfLeader(ctx context.Context, pass func(context.Context
 		Token:     c.fence,
 		ExpiresAt: c.expiresAt,
 	}
-	guard := &passGuard{fence: fence.Token, cancel: cancelPass}
+	live := newLiveFence(fence)
+	guard := &passGuard{fence: fence.Token, cancel: cancelPass, live: live}
 	c.activePass = guard
 	needScopedHB := !c.loopHeartbeatActive
 	c.armDeadlineTimerLocked()
@@ -347,7 +349,7 @@ func (c *Coordinator) RunIfLeader(ctx context.Context, pass func(context.Context
 		defer stopHB()
 	}
 
-	pass(WithFence(passCtx, fence))
+	pass(withLiveFence(passCtx, live))
 	return true
 }
 
