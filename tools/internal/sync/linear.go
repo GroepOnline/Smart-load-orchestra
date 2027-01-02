@@ -347,7 +347,7 @@ func canTransitionLinearState(issue *linearIssueDetails, resolved *linearWorkflo
 	if !isVerifiedRelease && (strings.EqualFold(issue.State.Type, "completed") || strings.EqualFold(issue.State.Type, "canceled")) {
 		return false
 	}
-	return !(targetName == "" && strings.EqualFold(fallbackType, "started") && strings.EqualFold(issue.State.Type, "started"))
+	return targetName != "" || !strings.EqualFold(fallbackType, "started") || !strings.EqualFold(issue.State.Type, "started")
 }
 
 func resolveTargetLinearState(cfg LinearConfig, issue *linearIssueDetails) *linearWorkflowState {
