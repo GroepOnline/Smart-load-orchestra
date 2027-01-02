@@ -19,6 +19,9 @@ func (f strictFixture) GetOverview(_ context.Context, _ GetOverviewRequestObject
 func (f strictFixture) ListEvents(_ context.Context, _ ListEventsRequestObject) (ListEventsResponseObject, error) {
 	return nil, f.err
 }
+func (f strictFixture) IngestTelemetryEvent(_ context.Context, _ IngestTelemetryEventRequestObject) (IngestTelemetryEventResponseObject, error) {
+	return nil, f.err
+}
 func (f strictFixture) StreamEvents(_ context.Context, _ StreamEventsRequestObject) (StreamEventsResponseObject, error) {
 	return nil, f.err
 }
@@ -391,6 +394,36 @@ func TestStrictTransportResponses(t *testing.T) {
 				return ListEventsdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
 			}
 		}},
+		{"POST", "/v1/telemetry/events/ingest", "IngestTelemetryEvent", 202, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return IngestTelemetryEvent202JSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/telemetry/events/ingest", "IngestTelemetryEvent", 400, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return IngestTelemetryEvent400ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/telemetry/events/ingest", "IngestTelemetryEvent", 401, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return IngestTelemetryEvent401ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/telemetry/events/ingest", "IngestTelemetryEvent", 403, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return IngestTelemetryEvent403ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/telemetry/events/ingest", "IngestTelemetryEvent", 503, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return IngestTelemetryEvent503ApplicationProblemPlusJSONResponse{}, nil
+			}
+		}},
+		{"POST", "/v1/telemetry/events/ingest", "IngestTelemetryEvent", 500, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
+			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+				return IngestTelemetryEventdefaultApplicationProblemPlusJSONResponse{StatusCode: 500}, nil
+			}
+		}},
 		{"GET", "/v1/telemetry/events/stream", "StreamEvents", 200, func(_ StrictHandlerFunc, _ string) StrictHandlerFunc {
 			return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
 				return StreamEvents200TexteventStreamResponse{Body: io.NopCloser(strings.NewReader("data: m0\n\n")), ContentLength: 10}, nil
@@ -676,6 +709,9 @@ func TestStrictTransportResponses(t *testing.T) {
 
 func TestStrictTransportRejectsInvalidRequests(t *testing.T) {
 	cases := []struct{ name, method, path, body, duplicate, missing string }{
+		{"IngestTelemetryEvent/malformed_json", "POST", "/v1/telemetry/events/ingest", "{", "", ""},
+		{"IngestTelemetryEvent/duplicate_Idempotency-Key", "POST", "/v1/telemetry/events/ingest", "{}", "Idempotency-Key", ""},
+		{"IngestTelemetryEvent/missing_Idempotency-Key", "POST", "/v1/telemetry/events/ingest", "{}", "", "Idempotency-Key"},
 		{"IssueTelemetryTicket/duplicate_Idempotency-Key", "POST", "/v1/telemetry/ws-tickets", "{}", "Idempotency-Key", ""},
 		{"IssueTelemetryTicket/missing_Idempotency-Key", "POST", "/v1/telemetry/ws-tickets", "{}", "", "Idempotency-Key"},
 		{"StreamAttemptLogs/duplicate_Last-Event-ID", "GET", "/v1/telemetry/attempts/m0/logs/stream", "{}", "Last-Event-ID", ""},

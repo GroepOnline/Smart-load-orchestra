@@ -7,10 +7,17 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/control/webhookin"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/ilb"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/webhook"
 	authgo "github.com/GroepOnline/chefgroep-auth/packages/auth-go"
+)
+
+type (
+	SourceIngestPreviewInput  = webhookin.SourceIngestPreviewInput
+	SourceIngestPreviewResult = webhookin.SourceIngestPreviewResult
 )
 
 // ILBPolicySyncConfig groups periodic ILB policy sync, Pub/Sub reconnect,
@@ -366,6 +373,7 @@ type Dependencies struct {
 	Pricing            PricingSource
 	Prober             SystemProber
 	WebhookProber      WebhookProber
+	SecretResolver     webhook.SecretResolver
 	Attempts           AttemptOfferStore
 	AttemptPin         redisstore.Pin
 	Push               redisstore.PushPublisher
