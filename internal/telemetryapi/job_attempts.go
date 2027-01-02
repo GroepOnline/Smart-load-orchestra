@@ -12,6 +12,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/problem"
 	telemetryhttp "github.com/GroepOnline/Smart-load-orchestra/internal/httpapi/telemetry"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi/overview"
 )
 
 type jobAttemptIndexReader interface {
@@ -199,31 +200,10 @@ func projectLiveRuntimeAttemptFields(fields map[string]string, att domain.Attemp
 	if err := applyRuntimeAttemptOptionalEvidence(fields, &out); err != nil {
 		return telemetryhttp.RuntimeAttempt{}, false
 	}
+	overview.ApplyAttemptTelemetry(att, &out)
 	return out, true
 }
 
 func runtimeAttemptFromDomain(att domain.Attempt) telemetryhttp.RuntimeAttempt {
-	out := telemetryhttp.RuntimeAttempt{
-		Id:                 att.ID,
-		SchemaVersion:      telemetryhttp.RuntimeAttemptSchemaVersionN10,
-		Revision:           att.Revision,
-		CreatedAt:          att.CreatedAt,
-		UpdatedAt:          att.UpdatedAt,
-		JobId:              att.JobID,
-		SystemId:           att.SystemID,
-		FenceToken:         att.FenceToken,
-		HandoffMode:        telemetryhttp.RuntimeAttemptHandoffMode(att.HandoffMode),
-		IsolationClass:     att.IsolationClass,
-		EstimatedUnits:     att.EstimatedUnits,
-		State:              telemetryhttp.RuntimeAttemptState(att.State),
-		MeasuredUsage:      att.MeasuredUsage,
-		MeasuredDurationMs: att.MeasuredDurationMS,
-		LogComplete:        att.LogComplete,
-		ExecutorDigest:     att.ExecutorDigest,
-	}
-	if att.LeaseExpiresAtMs > 0 {
-		lease := att.LeaseExpiresAtMs
-		out.LeaseExpiresAtMs = &lease
-	}
-	return out
+	return overview.RuntimeAttemptFromDomain(att)
 }

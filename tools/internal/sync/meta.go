@@ -75,7 +75,147 @@ func stringField(m map[string]any, key string) string {
 	return s
 }
 
-// RunMeta extracts event summary, URL, and sorted unique 1GR-xxxx IDs into GITHUB_OUTPUT.
+// ReleaseMetaConfig configures release metadata extraction for post-promotion sync.
+type ReleaseMetaConfig struct {
+	ReleaseTag   string
+	CommitSHA    string
+	ReleaseURL   string
+	OCIImage     string
+	OCIDigest    string
+	GitHubOutput string
+}
+
+type eventMeta struct {
+	summary        string
+	eventURL       string
+	issueIDs       []string
+	eventType      string
+	prState        string
+	commitSHA      string
+	releaseTag     string
+	idempotencyKey string
+}
+
+func shortSHA(sha string) string {
+	sha = strings.TrimSpace(sha)
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
+}
+
+func buildIdempotencyKey(eventType, prNumber, prState, commitSHA, releaseTag string) string {
+	switch eventType {
+	case "pull_request":
+		parts := []string{"slo-sync", "pr", prNumber, prState}
+		if sha := shortSHA(commitSHA); sha != "" {
+			parts = append(parts, sha)
+		}
+		return strings.Join(parts, ":")
+	case "release":
+		return "slo-sync:release:" + strings.TrimSpace(releaseTag)
+	default:
+		sha := strings.TrimSpace(commitSHA)
+		if sha == "" {
+			return "slo-sync:push:unknown"
+		}
+		return "slo-sync:push:" + sha
+	}
+}
+
+func writeEventMeta(githubOutput string, m eventMeta) error {
+	lines := []string{
+		"summary=" + SanitizeOutput(m.summary),
+		"url=" + SanitizeOutput(m.eventURL),
+		"issue_ids=" + SanitizeOutput(strings.Join(m.issueIDs, ",")),
+		"event_type=" + SanitizeOutput(m.eventType),
+		"pr_state=" + SanitizeOutput(m.prState),
+		"commit_sha=" + SanitizeOutput(m.commitSHA),
+		"release_tag=" + SanitizeOutput(m.releaseTag),
+		"idempotency_key=" + SanitizeOutput(m.idempotencyKey),
+	}
+	return appendLine(githubOutput, strings.Join(lines, "\n"))
+}
+
+func extractPullRequestMeta(ev map[string]any, githubSHA string) eventMeta {
+	pr, _ := ev["pull_request"].(map[string]any)
+	action := stringField(ev, "action")
+	merged, _ := pr["merged"].(bool)
+	state := action
+	if action == "closed" && merged {
+		state = "merged"
+	}
+	title := stringField(pr, "title")
+	eventURL := stringField(pr, "html_url")
+	head, _ := pr["head"].(map[string]any)
+	ref := stringField(head, "ref")
+	commitSHA := stringField(head, "sha")
+	if commitSHA == "" {
+		commitSHA = githubSHA
+	}
+	prNum := fmt.Sprintf("%v", pr["number"])
+	haystack := fmt.Sprintf("%s %s %s", title, ref, stringField(pr, "body"))
+	return eventMeta{
+		summary:        fmt.Sprintf("PR #%s (%s): %s", prNum, state, title),
+		eventURL:       eventURL,
+		issueIDs:       extractUniqueLinearIDs(haystack),
+		eventType:      "pull_request",
+		prState:        state,
+		commitSHA:      commitSHA,
+		idempotencyKey: buildIdempotencyKey("pull_request", prNum, state, commitSHA, ""),
+	}
+}
+
+func extractReleaseEventMeta(ev map[string]any, githubSHA string) eventMeta {
+	rel, _ := ev["release"].(map[string]any)
+	tag := stringField(rel, "tag_name")
+	eventURL := stringField(rel, "html_url")
+	commitSHA := githubSHA
+	if commitSHA == "" {
+		commitSHA = stringField(rel, "target_commitish")
+	}
+	haystack := fmt.Sprintf("%s %s %s", tag, stringField(rel, "name"), stringField(rel, "body"))
+	return eventMeta{
+		summary:        fmt.Sprintf("Release %s (%s)", tag, shortSHA(commitSHA)),
+		eventURL:       eventURL,
+		issueIDs:       extractUniqueLinearIDs(haystack),
+		eventType:      "release",
+		commitSHA:      commitSHA,
+		releaseTag:     tag,
+		idempotencyKey: buildIdempotencyKey("release", "", "", commitSHA, tag),
+	}
+}
+
+func extractPushMeta(ev map[string]any, githubSHA string) eventMeta {
+	head, _ := ev["head_commit"].(map[string]any)
+	title := firstLine(stringField(head, "message"))
+	eventURL := stringField(head, "url")
+	if eventURL == "" {
+		eventURL = stringField(ev, "compare")
+	}
+	commitSHA := stringField(head, "id")
+	if commitSHA == "" {
+		commitSHA = githubSHA
+	}
+	rawCommits, _ := ev["commits"].([]any)
+	msgs := make([]string, 0, len(rawCommits)+1)
+	for _, rc := range rawCommits {
+		if c, ok := rc.(map[string]any); ok {
+			msgs = append(msgs, stringField(c, "message"))
+		}
+	}
+	msgs = append(msgs, title)
+	return eventMeta{
+		summary:        fmt.Sprintf("Push to main (%s): %s", shortSHA(commitSHA), title),
+		eventURL:       eventURL,
+		issueIDs:       extractUniqueLinearIDs(strings.Join(msgs, " ")),
+		eventType:      "push",
+		commitSHA:      commitSHA,
+		idempotencyKey: buildIdempotencyKey("push", "", "", commitSHA, ""),
+	}
+}
+
+// RunMeta extracts structured lifecycle metadata and sorted unique 1GR-xxxx IDs into GITHUB_OUTPUT.
 func RunMeta(eventName, eventPath, githubSHA, githubOutput string, stderr io.Writer) int {
 	raw, err := os.ReadFile(eventPath) //nolint:gosec // internal tool reads workspace file path
 	if err != nil {
@@ -88,51 +228,57 @@ func RunMeta(eventName, eventPath, githubSHA, githubOutput string, stderr io.Wri
 		return 1
 	}
 
-	var summary, eventURL, haystack string
-	if eventName == "pull_request" {
-		pr, _ := ev["pull_request"].(map[string]any)
-		action := stringField(ev, "action")
-		merged, _ := pr["merged"].(bool)
-		state := action
-		if action == "closed" && merged {
-			state = "merged"
-		}
-		title := stringField(pr, "title")
-		eventURL = stringField(pr, "html_url")
-		head, _ := pr["head"].(map[string]any)
-		ref := stringField(head, "ref")
-		summary = fmt.Sprintf("PR #%v (%s): %s", pr["number"], state, title)
-		haystack = fmt.Sprintf("%s %s %s", title, ref, stringField(pr, "body"))
-	} else {
-		head, _ := ev["head_commit"].(map[string]any)
-		title := firstLine(stringField(head, "message"))
-		eventURL = stringField(head, "url")
-		if eventURL == "" {
-			eventURL = stringField(ev, "compare")
-		}
-		shortSHA := githubSHA
-		if len(shortSHA) > 7 {
-			shortSHA = shortSHA[:7]
-		}
-		summary = fmt.Sprintf("Push to main (%s): %s", shortSHA, title)
-		rawCommits, _ := ev["commits"].([]any)
-		msgs := make([]string, 0, len(rawCommits)+1)
-		for _, rc := range rawCommits {
-			if c, ok := rc.(map[string]any); ok {
-				msgs = append(msgs, stringField(c, "message"))
-			}
-		}
-		msgs = append(msgs, title)
-		haystack = strings.Join(msgs, " ")
+	var meta eventMeta
+	switch eventName {
+	case "pull_request":
+		meta = extractPullRequestMeta(ev, githubSHA)
+	case "release":
+		meta = extractReleaseEventMeta(ev, githubSHA)
+	default:
+		meta = extractPushMeta(ev, githubSHA)
 	}
 
-	ids := extractUniqueLinearIDs(haystack)
-	lines := []string{
-		"summary=" + SanitizeOutput(summary),
-		"url=" + SanitizeOutput(eventURL),
-		"issue_ids=" + SanitizeOutput(strings.Join(ids, ",")),
+	if err := writeEventMeta(githubOutput, meta); err != nil {
+		_, _ = fmt.Fprintf(stderr, "sync-meta: write output: %v\n", err)
+		return 1
 	}
-	if err := appendLine(githubOutput, strings.Join(lines, "\n")); err != nil {
+	return 0
+}
+
+// RunReleaseMeta extracts release lifecycle metadata and unique 1GR-xxxx IDs from commit messages.
+func RunReleaseMeta(cfg ReleaseMetaConfig, commits io.Reader, stderr io.Writer) int {
+	tag := strings.TrimSpace(cfg.ReleaseTag)
+	if tag == "" {
+		_, _ = fmt.Fprintln(stderr, "sync-meta: release tag is required")
+		return 2
+	}
+	var commitText string
+	if commits != nil {
+		raw, err := io.ReadAll(io.LimitReader(commits, 4*1024*1024))
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "sync-meta: read commits: %v\n", err)
+			return 1
+		}
+		commitText = string(raw)
+	}
+	summary := fmt.Sprintf("Release %s promoted to production (%s)", tag, shortSHA(cfg.CommitSHA))
+	if digest := strings.TrimSpace(cfg.OCIDigest); digest != "" {
+		if img := strings.TrimSpace(cfg.OCIImage); img != "" {
+			summary = fmt.Sprintf("Release %s promoted to production (%s, %s@%s)", tag, shortSHA(cfg.CommitSHA), img, digest)
+		} else {
+			summary = fmt.Sprintf("Release %s promoted to production (%s, %s)", tag, shortSHA(cfg.CommitSHA), digest)
+		}
+	}
+	meta := eventMeta{
+		summary:        summary,
+		eventURL:       strings.TrimSpace(cfg.ReleaseURL),
+		issueIDs:       extractUniqueLinearIDs(tag + "\n" + commitText),
+		eventType:      "release",
+		commitSHA:      strings.TrimSpace(cfg.CommitSHA),
+		releaseTag:     tag,
+		idempotencyKey: buildIdempotencyKey("release", "", "", cfg.CommitSHA, tag),
+	}
+	if err := writeEventMeta(cfg.GitHubOutput, meta); err != nil {
 		_, _ = fmt.Fprintf(stderr, "sync-meta: write output: %v\n", err)
 		return 1
 	}
