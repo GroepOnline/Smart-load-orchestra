@@ -434,7 +434,8 @@ func TestCustomTransportHappyPaths(t *testing.T) {
 	}
 	requireResponse[GetSystemPricing200JSONResponse](t, pricingCard)
 	webhookBody := ReceiveWebhookJSONRequestBody{"priority": float64(1)}
-	webhook, err := adapter.ReceiveWebhook(ctx, ReceiveWebhookRequestObject{SourceId: "src_1", Params: ReceiveWebhookParams{IdempotencyKey: "wh-1"}, Body: &webhookBody})
+	idemKey := "wh-1"
+	webhook, err := adapter.ReceiveWebhook(ctx, ReceiveWebhookRequestObject{SourceId: "src_1", Params: ReceiveWebhookParams{IdempotencyKey: &idemKey}, Body: &webhookBody})
 	if err != nil {
 		t.Fatal(err)
 	}

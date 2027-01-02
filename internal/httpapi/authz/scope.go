@@ -93,12 +93,15 @@ func isReadOnlyControlPost(method, path string) bool {
 	if path == "/v1/control/event-triggers/evaluate" {
 		return true
 	}
-	rest, ok := strings.CutPrefix(path, "/v1/control/webhooks/out/")
-	if !ok {
-		return false
+	if rest, ok := strings.CutPrefix(path, "/v1/control/webhooks/out/"); ok {
+		id, ok := strings.CutSuffix(rest, "/preview")
+		return ok && id != "" && !strings.Contains(id, "/")
 	}
-	id, ok := strings.CutSuffix(rest, "/preview")
-	return ok && id != "" && !strings.Contains(id, "/")
+	if rest, ok := strings.CutPrefix(path, "/v1/control/sources/"); ok {
+		id, ok := strings.CutSuffix(rest, "/preview")
+		return ok && id != "" && !strings.Contains(id, "/")
+	}
+	return false
 }
 
 // RequiredScopes returns the scope family required for r under policy.

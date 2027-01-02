@@ -1015,6 +1015,28 @@ type RuntimeAttemptSchemaVersion string
 // RuntimeAttemptState defines model for RuntimeAttempt.State.
 type RuntimeAttemptState string
 
+// TelemetryIngestEvent Canonical external alert or webhook event payload accepted by POST /v1/telemetry/events/ingest.
+type TelemetryIngestEvent struct {
+	Detail        *map[string]any `json:"detail,omitempty"`
+	Label         *string         `json:"label,omitempty"`
+	Message       *string         `json:"message,omitempty"`
+	SchemaVersion *string         `json:"schema_version,omitempty"`
+	Source        string          `json:"source"`
+	Subject       *string         `json:"subject,omitempty"`
+	TenantId      *string         `json:"tenant_id,omitempty"`
+	Ts            *string         `json:"ts,omitempty"`
+	Type          string          `json:"type"`
+}
+
+// TelemetryIngestResult Accepted telemetry event ingest confirmation with assigned event ID and shard.
+type TelemetryIngestResult struct {
+	Accepted      bool   `json:"accepted"`
+	EventId       string `json:"event_id"`
+	EventType     string `json:"event_type"`
+	Shard         int    `json:"shard"`
+	TriggeredJobs *int   `json:"triggered_jobs,omitempty"`
+}
+
 // Ticket Short-lived WebSocket authentication ticket.
 type Ticket struct {
 	ExpiresAt time.Time `json:"expires_at"`
@@ -1134,6 +1156,12 @@ type ListEventsParamsProvenance string
 // ListEventsParamsOrder defines parameters for ListEvents.
 type ListEventsParamsOrder string
 
+// IngestTelemetryEventParams defines parameters for IngestTelemetryEvent.
+type IngestTelemetryEventParams struct {
+	// IdempotencyKey Unique idempotency key for safely retrying telemetry event ingestion.
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
 // StreamEventsParams defines parameters for StreamEvents.
 type StreamEventsParams struct {
 	// Cursor Exclusive cursor from the previous page.
@@ -1188,6 +1216,9 @@ type IssueTelemetryTicketParams struct {
 // ReplayDeadLetterJSONRequestBody defines body for ReplayDeadLetter for application/json ContentType.
 type ReplayDeadLetterJSONRequestBody ReplayDeadLetterJSONBody
 
+// IngestTelemetryEventJSONRequestBody defines body for IngestTelemetryEvent for application/json ContentType.
+type IngestTelemetryEventJSONRequestBody = TelemetryIngestEvent
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// ListAttempts List Active Attempts
@@ -1220,6 +1251,9 @@ type ServerInterface interface {
 	// ListEvents List Events
 	// (GET /v1/telemetry/events)
 	ListEvents(w http.ResponseWriter, r *http.Request, params ListEventsParams)
+	// IngestTelemetryEvent Ingest Telemetry Event
+	// (POST /v1/telemetry/events/ingest)
+	IngestTelemetryEvent(w http.ResponseWriter, r *http.Request, params IngestTelemetryEventParams)
 	// StreamEvents Stream Events
 	// (GET /v1/telemetry/events/stream)
 	StreamEvents(w http.ResponseWriter, r *http.Request, params StreamEventsParams)
@@ -1740,6 +1774,51 @@ func (siw *ServerInterfaceWrapper) ListEvents(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// IngestTelemetryEvent operation middleware
+func (siw *ServerInterfaceWrapper) IngestTelemetryEvent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params IngestTelemetryEventParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.IngestTelemetryEvent(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // StreamEvents operation middleware
 func (siw *ServerInterfaceWrapper) StreamEvents(w http.ResponseWriter, r *http.Request) {
 
@@ -2147,6 +2226,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/overview", wrapper.GetOverview)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/events", wrapper.ListEvents)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/events/ingest", wrapper.IngestTelemetryEvent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/events/stream", wrapper.StreamEvents)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/telemetry/ws-tickets", wrapper.IssueTelemetryTicket)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/telemetry/ws", wrapper.OpenTelemetryChannel)
@@ -3334,6 +3414,110 @@ func (response ListEventsdefaultApplicationProblemPlusJSONResponse) VisitListEve
 	return err
 }
 
+type IngestTelemetryEventRequestObject struct {
+	Params IngestTelemetryEventParams
+	Body   *IngestTelemetryEventJSONRequestBody
+}
+
+type IngestTelemetryEventResponseObject interface {
+	VisitIngestTelemetryEventResponse(w http.ResponseWriter) error
+}
+
+type IngestTelemetryEvent202JSONResponse TelemetryIngestResult
+
+func (response IngestTelemetryEvent202JSONResponse) VisitIngestTelemetryEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IngestTelemetryEvent400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response IngestTelemetryEvent400ApplicationProblemPlusJSONResponse) VisitIngestTelemetryEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IngestTelemetryEvent401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response IngestTelemetryEvent401ApplicationProblemPlusJSONResponse) VisitIngestTelemetryEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnauthorizedApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IngestTelemetryEvent403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response IngestTelemetryEvent403ApplicationProblemPlusJSONResponse) VisitIngestTelemetryEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.ForbiddenApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IngestTelemetryEvent503ApplicationProblemPlusJSONResponse struct {
+	IntrospectionUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response IngestTelemetryEvent503ApplicationProblemPlusJSONResponse) VisitIngestTelemetryEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.IntrospectionUnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IngestTelemetryEventdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response IngestTelemetryEventdefaultApplicationProblemPlusJSONResponse) VisitIngestTelemetryEventResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type StreamEventsRequestObject struct {
 	Params StreamEventsParams
 }
@@ -4167,6 +4351,9 @@ type StrictServerInterface interface {
 	// ListEvents List Events
 	// (GET /v1/telemetry/events)
 	ListEvents(ctx context.Context, request ListEventsRequestObject) (ListEventsResponseObject, error)
+	// IngestTelemetryEvent Ingest Telemetry Event
+	// (POST /v1/telemetry/events/ingest)
+	IngestTelemetryEvent(ctx context.Context, request IngestTelemetryEventRequestObject) (IngestTelemetryEventResponseObject, error)
 	// StreamEvents Stream Events
 	// (GET /v1/telemetry/events/stream)
 	StreamEvents(ctx context.Context, request StreamEventsRequestObject) (StreamEventsResponseObject, error)
@@ -4498,6 +4685,39 @@ func (sh *strictHandler) ListEvents(w http.ResponseWriter, r *http.Request, para
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListEventsResponseObject); ok {
 		if err := validResponse.VisitListEventsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// IngestTelemetryEvent operation middleware
+func (sh *strictHandler) IngestTelemetryEvent(w http.ResponseWriter, r *http.Request, params IngestTelemetryEventParams) {
+	var request IngestTelemetryEventRequestObject
+
+	request.Params = params
+
+	var body IngestTelemetryEventJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.IngestTelemetryEvent(ctx, request.(IngestTelemetryEventRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "IngestTelemetryEvent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(IngestTelemetryEventResponseObject); ok {
+		if err := validResponse.VisitIngestTelemetryEventResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -46,6 +46,12 @@ func TestGeneratedAutomationToolsDispatch(t *testing.T) {
 		{"create_webhook", map[string]any{"body": map[string]any{"endpoint": "https://example.test/hook"}, "dry_run": true, "idempotency_key": "wh-1"}, http.MethodPost, "/v1/control/webhooks/out?dry_run=true", "", "wh-1", true},
 		{"update_webhook", map[string]any{"webhook_id": "sub_1", "body": map[string]any{"endpoint": "https://example.test/v2"}, "if_match": "rev-1"}, http.MethodPut, "/v1/control/webhooks/out/sub_1", `"rev-1"`, "", true},
 		{"delete_webhook", map[string]any{"webhook_id": "sub_1", "if_match": "rev-2"}, http.MethodDelete, "/v1/control/webhooks/out/sub_1", `"rev-2"`, "", false},
+		{"list_sources", map[string]any{"cursor": "c2", "limit": 10}, http.MethodGet, "/v1/control/sources?cursor=c2&limit=10", "", "", false},
+		{"get_source", map[string]any{"source_id": "src_1"}, http.MethodGet, "/v1/control/sources/src_1", "", "", false},
+		{"create_source", map[string]any{"body": map[string]any{"type": "webhook", "enabled": true}, "dry_run": true, "idempotency_key": "src-1"}, http.MethodPost, "/v1/control/sources?dry_run=true", "", "src-1", true},
+		{"update_source", map[string]any{"source_id": "src_1", "body": map[string]any{"enabled": false}, "if_match": "rev-1"}, http.MethodPut, "/v1/control/sources/src_1", `"rev-1"`, "", true},
+		{"delete_source", map[string]any{"source_id": "src_1", "if_match": "rev-2"}, http.MethodDelete, "/v1/control/sources/src_1", `"rev-2"`, "", false},
+		{"preview_source", map[string]any{"source_id": "src_1", "headers": map[string]any{"X-GitHub-Event": "push"}, "payload": map[string]any{"ref": "refs/heads/main"}}, http.MethodPost, "/v1/control/sources/src_1/preview", "", "", true},
 	}
 
 	for _, tc := range cases {
@@ -90,8 +96,10 @@ func TestGeneratedAutomationToolsScopeFilteringAndSchemas(t *testing.T) {
 		"create_job_batch", "retry_job_subgraph",
 		"create_schedule", "update_schedule", "delete_schedule",
 		"create_webhook", "update_webhook", "delete_webhook",
+		"create_source", "update_source", "delete_source",
+		"ingest_telemetry_event",
 	}
-	readToolNames := []string{"list_event_triggers", "get_event_trigger"}
+	readToolNames := []string{"list_event_triggers", "get_event_trigger", "list_sources", "get_source", "preview_source"}
 
 	readAuth := &CallAuth{Subject: "reader", Scopes: []string{"control:read"}, EnforceScopes: true}
 	writeAuth := &CallAuth{Subject: "writer", Scopes: []string{"control:read", "control:write"}, EnforceScopes: true}
