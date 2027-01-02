@@ -301,7 +301,9 @@ test("SSE connectSse signs DPoP proofs, retries DPoP-Nonce 401, and refreshes ex
       dpopKeyStore,
       pkceStorage,
       sessionStorage,
-      navigate: () => {/* empty */},
+      navigate: () => {
+        /* empty */
+      },
       authConfig: {
         oauth_enabled: true,
         issuer: "https://auth.example.test",
@@ -351,7 +353,11 @@ test("Auth UI components use plain operator copy and strip callback query params
     ["TopBar.svelte", topBar],
     ["ReconnectBanner.svelte", banner],
   ]) {
-    assert.doesNotMatch(src, /sessionStorage|localStorage|IndexedDB|PKCE|S256|code_challenge/i, `${name} must use plain operator copy`);
+    assert.doesNotMatch(
+      src,
+      /sessionStorage|localStorage|IndexedDB|PKCE|S256|code_challenge/i,
+      `${name} must use plain operator copy`,
+    );
   }
   assert.match(authSheet, /Sign in with OAuth/);
   assert.match(authSheet, /Sign out/);
