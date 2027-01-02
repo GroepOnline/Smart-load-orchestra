@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -27,20 +27,23 @@ const (
 
 func parseServerMaxPageLimit(body string) int {
 	const marker = "limit must be between 1 and "
-	_, after, ok := strings.Cut(body, marker)
-	if !ok {
+	_, rest, ok := strings.Cut(body, marker)
+	if !ok || len(rest) == 0 || rest[0] < '0' || rest[0] > '9' {
 		return 0
 	}
-	rest := after
-	end := 0
-	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
-		end++
+	n := 0
+	for i := range len(rest) {
+		c := rest[i]
+		if c < '0' || c > '9' {
+			break
+		}
+		d := int(c - '0')
+		if n > (math.MaxInt-d)/10 {
+			return 0
+		}
+		n = n*10 + d
 	}
-	if end == 0 {
-		return 0
-	}
-	n, err := strconv.Atoi(rest[:end])
-	if err != nil || n < 1 {
+	if n < 1 {
 		return 0
 	}
 	return n
@@ -75,31 +78,47 @@ type FilteredEventSource interface {
 	ListEventsFiltered(ctx context.Context, query EventQuery) (EventPage, error)
 }
 
+func buildFilteredEventsPath(query EventQuery) string {
+	if query.Cursor == "" && query.JobID == "" && query.Limit <= 0 && query.Order == "" && query.Type == "" {
+		return "/v1/telemetry/events"
+	}
+	var stackBuf [192]byte
+	b := append(stackBuf[:0], "/v1/telemetry/events"...)
+	sep := byte('?')
+	appendParam := func(key, val string) {
+		b = append(b, sep)
+		sep = '&'
+		b = append(b, key...)
+		b = append(b, '=')
+		b = appendQueryEscaped(b, val)
+	}
+	// Preserve url.Values.Encode() alphabetical parameter order.
+	if query.Cursor != "" {
+		appendParam("cursor", query.Cursor)
+	}
+	if query.JobID != "" {
+		appendParam("job_id", query.JobID)
+	}
+	if query.Limit > 0 {
+		b = append(b, sep)
+		sep = '&'
+		b = append(b, "limit="...)
+		b = strconv.AppendInt(b, int64(query.Limit), 10)
+	}
+	if query.Order != "" {
+		appendParam("order", query.Order)
+	}
+	if query.Type != "" {
+		appendParam("type", query.Type)
+	}
+	return string(b)
+}
+
 // ListEventsFiltered implements a filtered telemetry event source against GET
 // /v1/telemetry/events with optional cursor, type, job_id, limit, and order parameters.
 func (c *APIClient) ListEventsFiltered(ctx context.Context, query EventQuery) (EventPage, error) {
-	path := "/v1/telemetry/events"
-	q := url.Values{}
-	if query.Cursor != "" {
-		q.Set("cursor", query.Cursor)
-	}
-	if query.Type != "" {
-		q.Set("type", query.Type)
-	}
-	if query.JobID != "" {
-		q.Set("job_id", query.JobID)
-	}
-	if query.Limit > 0 {
-		q.Set("limit", strconv.Itoa(query.Limit))
-	}
-	if query.Order != "" {
-		q.Set("order", query.Order)
-	}
-	if len(q) > 0 {
-		path += "?" + q.Encode()
-	}
 	var page EventPage
-	if err := c.getJSON(ctx, path, &page); err != nil {
+	if err := c.getJSON(ctx, buildFilteredEventsPath(query), &page); err != nil {
 		return page, err
 	}
 	return page, nil
@@ -134,15 +153,15 @@ func fetchEventHistoryPage(
 	}
 }
 
-func advanceCheckedEventCursor(page EventPage, cursor string, seenCursors map[string]bool) (string, bool, error) {
+func advanceCheckedEventCursor(page EventPage, cursor string, seenCursors map[string]struct{}) (string, bool, error) {
 	nextCursor, ok, err := advanceEventCursor(page, cursor)
 	if err != nil || !ok {
 		return "", ok, err
 	}
-	if seenCursors[nextCursor] {
+	if _, seen := seenCursors[nextCursor]; seen {
 		return "", false, errors.New("telemetry event cursor did not advance")
 	}
-	seenCursors[nextCursor] = true
+	seenCursors[nextCursor] = struct{}{}
 	return nextCursor, true, nil
 }
 
@@ -155,8 +174,8 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 	}
 	filtered, canFilter := source.(FilteredEventSource)
 	events := []domain.Event{}
-	seenIDs := map[string]bool{}
-	seenCursors := map[string]bool{}
+	var seenIDs map[string]struct{}
+	var seenCursors map[string]struct{}
 	cursor := ""
 	effectiveLimit := pageLimit
 	emptyPages := 0
@@ -170,6 +189,9 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 			return nil, err
 		}
 		if len(page.Items) == 0 {
+			if seenCursors == nil && page.NextCursor != nil && *page.NextCursor != "" {
+				seenCursors = make(map[string]struct{}, 4)
+			}
 			nextCursor, ok, err := advanceCheckedEventCursor(page, cursor, seenCursors)
 			if err != nil {
 				return nil, err
@@ -187,13 +209,20 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 		if len(events)+len(page.Items) > maxEvents {
 			return nil, fmt.Errorf("telemetry history exceeds bounded scan of %d events", maxEvents)
 		}
-		for _, event := range page.Items {
-			if seenIDs[event.ID] {
-				return nil, fmt.Errorf("telemetry event %s is duplicated", event.ID)
+		if seenIDs == nil {
+			seenIDs = make(map[string]struct{}, len(page.Items))
+		}
+		for i := range page.Items {
+			id := page.Items[i].ID
+			if _, dup := seenIDs[id]; dup {
+				return nil, fmt.Errorf("telemetry event %s is duplicated", id)
 			}
-			seenIDs[event.ID] = true
+			seenIDs[id] = struct{}{}
 		}
 		events = append(events, page.Items...)
+		if seenCursors == nil && page.NextCursor != nil && *page.NextCursor != "" {
+			seenCursors = make(map[string]struct{}, 4)
+		}
 		nextCursor, ok, err := advanceCheckedEventCursor(page, cursor, seenCursors)
 		if err != nil {
 			return nil, err
@@ -206,21 +235,24 @@ func ListCompleteEventHistoryFiltered(ctx context.Context, source EventSource, e
 }
 
 func parseSequenceCursor(raw string) (int64, error) {
-	if !strings.HasPrefix(raw, sequenceCursorPrefix) {
+	if len(raw) <= len(sequenceCursorPrefix) || raw[:len(sequenceCursorPrefix)] != sequenceCursorPrefix {
 		return 0, fmt.Errorf("invalid sequence cursor %q", raw)
 	}
-	num := strings.TrimPrefix(raw, sequenceCursorPrefix)
-	if num == "" || (len(num) > 1 && num[0] == '0') {
+	num := raw[len(sequenceCursorPrefix):]
+	if len(num) > 1 && num[0] == '0' {
 		return 0, fmt.Errorf("invalid sequence cursor %q", raw)
 	}
+	var seq int64
 	for i := range len(num) {
-		if num[i] < '0' || num[i] > '9' {
+		c := num[i]
+		if c < '0' || c > '9' {
 			return 0, fmt.Errorf("invalid sequence cursor %q", raw)
 		}
-	}
-	seq, err := strconv.ParseInt(num, 10, 64)
-	if err != nil || seq < 0 {
-		return 0, fmt.Errorf("invalid sequence cursor %q", raw)
+		d := int64(c - '0')
+		if seq > (math.MaxInt64-d)/10 {
+			return 0, fmt.Errorf("invalid sequence cursor %q", raw)
+		}
+		seq = seq*10 + d
 	}
 	return seq, nil
 }
@@ -255,7 +287,7 @@ func fetchSequenceEventPage(
 	}
 }
 
-func validateSequencePage(page EventPage, currentSeq int64, remaining int, seenIDs map[string]bool) (int64, string, bool, error) {
+func validateSequencePage(page EventPage, currentSeq int64, remaining int, seenIDs *map[string]struct{}) (int64, string, bool, error) {
 	if page.SequenceCursor == nil || *page.SequenceCursor == "" {
 		return 0, "", false, errors.New("telemetry sequence page is missing sequence_cursor")
 	}
@@ -272,17 +304,29 @@ func validateSequencePage(page EventPage, currentSeq int64, remaining int, seenI
 	if len(page.Items) > 0 && pageSeq <= currentSeq {
 		return 0, "", false, errors.New("telemetry sequence cursor did not advance for non-empty page")
 	}
-	for _, event := range page.Items {
-		if seenIDs[event.ID] {
-			return 0, "", false, fmt.Errorf("telemetry event %s is duplicated", event.ID)
+	if len(page.Items) > 0 {
+		if *seenIDs == nil {
+			*seenIDs = make(map[string]struct{}, len(page.Items))
 		}
-		seenIDs[event.ID] = true
+		seen := *seenIDs
+		for i := range page.Items {
+			id := page.Items[i].ID
+			if _, dup := seen[id]; dup {
+				return 0, "", false, fmt.Errorf("telemetry event %s is duplicated", id)
+			}
+			seen[id] = struct{}{}
+		}
 	}
 	hasNext := page.NextCursor != nil && *page.NextCursor != ""
 	if hasNext {
-		nextSeq, err := parseSequenceCursor(*page.NextCursor)
-		if err != nil {
-			return 0, "", false, fmt.Errorf("telemetry sequence page has invalid next_cursor: %w", err)
+		var nextSeq int64
+		if *page.NextCursor == *page.SequenceCursor {
+			nextSeq = pageSeq
+		} else {
+			nextSeq, err = parseSequenceCursor(*page.NextCursor)
+			if err != nil {
+				return 0, "", false, fmt.Errorf("telemetry sequence page has invalid next_cursor: %w", err)
+			}
 		}
 		if nextSeq <= currentSeq {
 			return 0, "", false, errors.New("telemetry sequence cursor did not advance")
@@ -313,7 +357,7 @@ func listSequenceEventBatch(ctx context.Context, source EventSource, startCursor
 		cursor = startCursor
 	}
 	events := []domain.Event{}
-	seenIDs := map[string]bool{}
+	var seenIDs map[string]struct{}
 	knownMaxLimit := 0
 	emptyPages := 0
 	for {
@@ -322,7 +366,7 @@ func listSequenceEventBatch(ctx context.Context, source EventSource, startCursor
 		if err != nil {
 			return nil, "", err
 		}
-		pageSeq, seqCursor, hasNext, err := validateSequencePage(page, currentSeq, remaining, seenIDs)
+		pageSeq, seqCursor, hasNext, err := validateSequencePage(page, currentSeq, remaining, &seenIDs)
 		if err != nil {
 			return nil, "", err
 		}

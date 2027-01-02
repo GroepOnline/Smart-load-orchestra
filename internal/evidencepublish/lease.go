@@ -71,6 +71,7 @@ func (c SingletonLeaseConfig) validate() error {
 type SingletonLeaseGuard struct {
 	client ExclusiveLeaseClient
 	cfg    SingletonLeaseConfig
+	ttlMS  int64
 	lease  domain.ExclusiveLease
 	etag   string
 	mu     sync.Mutex
@@ -101,7 +102,7 @@ func AcquireSingletonLease(ctx context.Context, client ExclusiveLeaseClient, cfg
 	if created.ID == "" || created.Key != cfg.Key || created.HolderID != cfg.HolderID || created.FenceToken < 1 || created.ExpiresAt.IsZero() {
 		return nil, errors.New("control-plane lease acquisition returned inconsistent lease identity")
 	}
-	return &SingletonLeaseGuard{client: client, cfg: cfg, lease: created, etag: etag}, nil
+	return &SingletonLeaseGuard{client: client, cfg: cfg, ttlMS: ttlMS, lease: created, etag: etag}, nil
 }
 
 // Release frees the Redis worker lease using the latest strong entity ETag.
@@ -120,9 +121,13 @@ func (g *SingletonLeaseGuard) Release(ctx context.Context) error {
 func (g *SingletonLeaseGuard) renew(ctx context.Context) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	ttlMS, err := durationMilliseconds("ttl", g.cfg.TTL)
-	if err != nil {
-		return err
+	ttlMS := g.ttlMS
+	if ttlMS <= 0 {
+		var err error
+		ttlMS, err = durationMilliseconds("ttl", g.cfg.TTL)
+		if err != nil {
+			return err
+		}
 	}
 	previousExpiry := g.lease.ExpiresAt
 	updated, etag, err := g.client.RenewExclusiveLease(ctx, g.lease.ID, ttlMS, g.etag)
@@ -144,13 +149,12 @@ func (g *SingletonLeaseGuard) renewDeadline() time.Time {
 }
 
 func (g *SingletonLeaseGuard) renewAttempt(parentCtx context.Context) error {
-	renewCtx, cancel := context.WithTimeout(parentCtx, g.cfg.TTL)
-	defer cancel()
-	if deadline := g.renewDeadline(); !deadline.IsZero() {
-		var cancelDeadline context.CancelFunc
-		renewCtx, cancelDeadline = context.WithDeadline(renewCtx, deadline)
-		defer cancelDeadline()
+	target := time.Now().Add(g.cfg.TTL)
+	if leaseDeadline := g.renewDeadline(); !leaseDeadline.IsZero() && leaseDeadline.Before(target) {
+		target = leaseDeadline
 	}
+	renewCtx, cancel := context.WithDeadline(parentCtx, target)
+	defer cancel()
 	return g.renew(renewCtx)
 }
 
