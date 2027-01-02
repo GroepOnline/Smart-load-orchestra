@@ -1,3 +1,4 @@
+import { DEFAULT_BROWSER_CALLBACK_PATH } from "@groeponline/orchestra-sdk";
 import { createMobileApiClient, describeApiError, isAuthError, isConflictError } from "./api";
 import { createTelemetryStream, type TelemetryStreamController } from "./stream";
 import type {
@@ -6,6 +7,7 @@ import type {
   ExclusiveLeaseRecord,
   JobFilter,
   JobRecord,
+  MobileAuthState,
   RunnerFilter,
   SheetTarget,
   StreamMode,
@@ -36,6 +38,28 @@ function writeCachedSnapshot(snapshot: CachedSnapshot): void {
   }
 }
 
+function clearCachedSnapshot(): void {
+  try {
+    globalThis.localStorage?.removeItem(SNAPSHOT_CACHE_KEY);
+  } catch {
+    // Ignore restricted storage contexts.
+  }
+}
+
+function isAuthCallbackLocation(callbackPath: string): boolean {
+  const loc = globalThis.location;
+  if (!loc) return false;
+  return loc.pathname === callbackPath || loc.pathname === `${callbackPath}/`;
+}
+
+function stripCallbackQueryFromUrl(): void {
+  try {
+    globalThis.history?.replaceState({}, "", "/app");
+  } catch {
+    // Ignore restricted history APIs.
+  }
+}
+
 export function createOrchestraStore() {
   const api = createMobileApiClient();
   const cached = readCachedSnapshot();
@@ -43,7 +67,7 @@ export function createOrchestraStore() {
   let activeTab = $state<TabId>("runners");
   let runnerFilter = $state<RunnerFilter>("all");
   let jobFilter = $state<JobFilter>("all");
-  let streamMode = $state<StreamMode>(api.hasToken() ? "reconnecting" : "offline");
+  let streamMode = $state<StreamMode>(api.hasAuth() ? "reconnecting" : "offline");
   let overview = $state<TelemetryOverview | null>(cached?.overview ?? null);
   let systems = $state<SystemRecord[]>(cached?.systems ?? []);
   let jobs = $state<JobRecord[]>(cached?.jobs ?? []);
@@ -52,12 +76,20 @@ export function createOrchestraStore() {
   let lastUpdatedAt = $state<string>(cached?.updatedAt ?? "");
   let loading = $state(false);
   let mutating = $state(false);
-  let authRequired = $state(!api.hasToken());
+  let authRequired = $state(!api.hasAuth());
+  let authBusy = $state(false);
+  let authReady = $state(false);
+  let authState = $state<MobileAuthState>(api.getAuthState());
   let sheet = $state<SheetTarget>(null);
   let toast = $state<ToastMessage | null>(null);
   let toastCounter = 0;
   let streamCtrl: TelemetryStreamController | null = null;
   let refreshDebounce: ReturnType<typeof setTimeout> | null = null;
+
+  function syncAuthState() {
+    authState = api.getAuthState();
+    authRequired = !authState.isAuthenticated;
+  }
 
   function showToast(tone: ToastMessage["tone"], text: string) {
     const id = ++toastCounter;
@@ -74,8 +106,8 @@ export function createOrchestraStore() {
   }
 
   async function refresh(): Promise<void> {
-    if (!api.hasToken()) {
-      authRequired = true;
+    if (!api.hasAuth()) {
+      syncAuthState();
       streamMode = "offline";
       return;
     }
@@ -87,10 +119,11 @@ export function createOrchestraStore() {
       jobs = snap.jobs;
       approvals = snap.approvals;
       leases = snap.leases;
-      authRequired = false;
+      syncAuthState();
       persistSnapshot();
     } catch (err) {
       if (isAuthError(err)) {
+        syncAuthState();
         authRequired = true;
         streamMode = "offline";
       } else {
@@ -119,6 +152,34 @@ export function createOrchestraStore() {
     streamCtrl.start();
   }
 
+  async function bootstrapAuth(): Promise<void> {
+    authBusy = true;
+    try {
+      const cfg = await api.initAuthConfig();
+      const callbackPath = cfg.redirect_path || DEFAULT_BROWSER_CALLBACK_PATH;
+      if (isAuthCallbackLocation(callbackPath)) {
+        try {
+          await api.handleAuthCallback(globalThis.location?.href);
+          showToast("success", "Signed in");
+        } catch (err) {
+          showToast("error", describeApiError(err));
+        } finally {
+          stripCallbackQueryFromUrl();
+        }
+      }
+      syncAuthState();
+      if (api.hasAuth()) {
+        await refresh();
+        startStream();
+      } else {
+        streamMode = "offline";
+      }
+    } finally {
+      authBusy = false;
+      authReady = true;
+    }
+  }
+
   async function runMutation(label: string, action: () => Promise<void>, rollback?: () => void) {
     mutating = true;
     try {
@@ -131,6 +192,7 @@ export function createOrchestraStore() {
         showToast("warning", describeApiError(err));
         await refresh();
       } else if (isAuthError(err)) {
+        syncAuthState();
         authRequired = true;
         sheet = { kind: "auth" };
         showToast("error", describeApiError(err));
@@ -159,7 +221,10 @@ export function createOrchestraStore() {
     get loading() { return loading; },
     get mutating() { return mutating; },
     get authRequired() { return authRequired; },
-    get hasToken() { return api.hasToken(); },
+    get authBusy() { return authBusy; },
+    get authReady() { return authReady; },
+    get authState() { return authState; },
+    get hasToken() { return authState.isAuthenticated; },
     get token() { return api.getToken(); },
     get sheet() { return sheet; },
     set sheet(v: SheetTarget) { sheet = v; },
@@ -176,10 +241,7 @@ export function createOrchestraStore() {
     },
 
     init() {
-      if (api.hasToken()) {
-        void refresh();
-        startStream();
-      }
+      void bootstrapAuth();
       return () => {
         streamCtrl?.stop();
         if (refreshDebounce) clearTimeout(refreshDebounce);
@@ -188,11 +250,48 @@ export function createOrchestraStore() {
 
     refresh,
 
+    async signInWithOAuth() {
+      authBusy = true;
+      try {
+        await api.login();
+      } catch (err) {
+        authBusy = false;
+        showToast("error", describeApiError(err));
+      }
+    },
+
+    async signOut() {
+      authBusy = true;
+      streamCtrl?.stop();
+      streamMode = "offline";
+      let revokeWarning = false;
+      try {
+        await api.signOut();
+      } catch {
+        revokeWarning = true;
+      } finally {
+        clearCachedSnapshot();
+        overview = null;
+        systems = [];
+        jobs = [];
+        approvals = [];
+        leases = [];
+        lastUpdatedAt = "";
+        syncAuthState();
+        sheet = null;
+        authBusy = false;
+      }
+      showToast(
+        revokeWarning ? "warning" : "info",
+        revokeWarning ? "Signed out locally; server revocation could not be reached." : "Signed out",
+      );
+    },
+
     async saveToken(nextToken: string) {
       api.setToken(nextToken);
-      authRequired = !api.hasToken();
+      syncAuthState();
       sheet = null;
-      if (api.hasToken()) {
+      if (api.hasAuth()) {
         await refresh();
         startStream();
       } else {

@@ -32,6 +32,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (!url.pathname.startsWith("/app")) return;
+  if (url.pathname === "/app/auth-config.json" || url.pathname === "/app/auth/callback") return;
 
   if (req.mode === "navigate") {
     event.respondWith(
