@@ -248,20 +248,24 @@ func TestResolveClientIDAndScopesFromPolicy(t *testing.T) {
 	}
 
 	gotScopes := ScopesFromPolicy(authz.ScopePolicy{
-		Read:        []string{"orchestra:read", " "},
-		Write:       []string{"orchestra:write", "orchestra:read"},
-		Approve:     []string{"orchestra:approve"},
-		LeaseWrite:  []string{"orchestra:lease:write"},
-		WorkerLease: []string{"orchestra:worker:lease"},
+		Read:        []string{"control:read", " "},
+		Write:       []string{"control:write", "control:read"},
+		Approve:     []string{"control:approve"},
+		LeaseWrite:  []string{"control:lease:deploy"},
+		WorkerLease: []string{"control:lease:worker"},
 	})
 	wantScopes := []string{
-		"orchestra:read",
-		"orchestra:write",
-		"orchestra:approve",
-		"orchestra:lease:write",
-		"orchestra:worker:lease",
+		"control:read",
+		"control:write",
+		"control:approve",
+		"control:lease:deploy",
 	}
 	if !reflect.DeepEqual(gotScopes, wantScopes) {
 		t.Errorf("ScopesFromPolicy = %v, want %v", gotScopes, wantScopes)
+	}
+	for _, s := range gotScopes {
+		if s == "control:lease:worker" {
+			t.Errorf("ScopesFromPolicy must exclude worker-only scope %q", s)
+		}
 	}
 }

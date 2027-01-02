@@ -262,3 +262,68 @@ func TestRootStatusDefaultsAndSplitPlane(t *testing.T) {
 		t.Errorf("nil health status = %q, want degraded", nilGot.Status)
 	}
 }
+
+func TestRootStatusMobileUIDiscovery(t *testing.T) {
+	health, err := NewHealth([]string{"control"}, nil)
+	if err != nil {
+		t.Fatalf("NewHealth: %v", err)
+	}
+
+	t.Run("disabled omits /app in HTML and JSON", func(t *testing.T) {
+		handler := NewRootStatusHandler(RootStatusConfig{
+			Health:   health,
+			Planes:   []string{"control"},
+			Version:  "v1.2.3",
+			MobileUI: false,
+		})
+
+		htmlReq := httptest.NewRequest(http.MethodGet, "/", nil)
+		htmlReq.Header.Set("Accept", "text/html")
+		htmlRec := httptest.NewRecorder()
+		handler.ServeHTTP(htmlRec, htmlReq)
+		if strings.Contains(htmlRec.Body.String(), `href="/app"`) {
+			t.Errorf("HTML body unexpectedly advertised /app when MobileUI=false")
+		}
+
+		jsonReq := httptest.NewRequest(http.MethodGet, "/", nil)
+		jsonReq.Header.Set("Accept", "application/json")
+		jsonRec := httptest.NewRecorder()
+		handler.ServeHTTP(jsonRec, jsonReq)
+		var got RootStatusPayload
+		if err := json.Unmarshal(jsonRec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal JSON: %v", err)
+		}
+		if slices.Contains(got.Endpoints, "/app") {
+			t.Errorf("JSON endpoints unexpectedly contained /app when MobileUI=false: %v", got.Endpoints)
+		}
+	})
+
+	t.Run("enabled advertises clickable /app in HTML and JSON", func(t *testing.T) {
+		handler := NewRootStatusHandler(RootStatusConfig{
+			Health:   health,
+			Planes:   []string{"control"},
+			Version:  "v1.2.3",
+			MobileUI: true,
+		})
+
+		htmlReq := httptest.NewRequest(http.MethodGet, "/", nil)
+		htmlReq.Header.Set("Accept", "text/html")
+		htmlRec := httptest.NewRecorder()
+		handler.ServeHTTP(htmlRec, htmlReq)
+		if !strings.Contains(htmlRec.Body.String(), `<a href="/app"><code>/app</code></a>`) {
+			t.Errorf("HTML body missing clickable /app link when MobileUI=true")
+		}
+
+		jsonReq := httptest.NewRequest(http.MethodGet, "/", nil)
+		jsonReq.Header.Set("Accept", "application/json")
+		jsonRec := httptest.NewRecorder()
+		handler.ServeHTTP(jsonRec, jsonReq)
+		var got RootStatusPayload
+		if err := json.Unmarshal(jsonRec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal JSON: %v", err)
+		}
+		if !slices.Contains(got.Endpoints, "/app") {
+			t.Errorf("JSON endpoints missing /app when MobileUI=true: %v", got.Endpoints)
+		}
+	})
+}
