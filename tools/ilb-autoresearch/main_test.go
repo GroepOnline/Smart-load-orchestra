@@ -380,6 +380,58 @@ func TestCLIRollingLedgerFallbackAndAppend(t *testing.T) {
 	}
 }
 
+func TestCLIRollingLedgerSupersededByNewerBaseline(t *testing.T) {
+	dir := t.TempDir()
+	seedPath := filepath.Join(dir, "seed.jsonl")
+	rollingPath := filepath.Join(dir, "rolling.jsonl")
+
+	var stdout, stderr bytes.Buffer
+	// Write an older rolling ledger record (2026-12-31) with tighter 150000 ns/op.
+	oldRollingCfg, err := parseFlags([]string{"--ledger", rollingPath}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags old rolling: %v", err)
+	}
+	oldDeps := stubDeps(150000, 21760, 2)
+	oldDeps.goos, oldDeps.goarch = "linux", "amd64"
+	oldDeps.now = func() time.Time { return time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC) }
+	if err := runWithDeps(oldRollingCfg, &stdout, &stderr, oldDeps); err != nil {
+		t.Fatalf("seed old rolling failed: %v", err)
+	}
+
+	// Write a strictly newer reviewed baseline (2027-01-01) with 200000 ns/op.
+	stdout.Reset()
+	stderr.Reset()
+	newSeedCfg, err := parseFlags([]string{"--ledger", seedPath}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags new seed: %v", err)
+	}
+	newSeedDeps := stubDeps(200000, 21760, 2)
+	newSeedDeps.goos, newSeedDeps.goarch = "linux", "amd64"
+	newSeedDeps.now = func() time.Time { return time.Date(2027, 1, 1, 23, 55, 0, 0, time.UTC) }
+	if err := runWithDeps(newSeedCfg, &stdout, &stderr, newSeedDeps); err != nil {
+		t.Fatalf("seed new baseline failed: %v", err)
+	}
+
+	// Candidate at 195000 ns/op would fail vs stale 150000 rolling ledger (+30%),
+	// but passes because the strictly newer reviewed baseline (200000) supersedes it.
+	stdout.Reset()
+	stderr.Reset()
+	rollCfg, err := parseFlags([]string{
+		"--rolling-ledger", rollingPath,
+		"--baseline", seedPath,
+		"--max-latency-regression-pct", "10",
+	}, &stderr)
+	if err != nil {
+		t.Fatalf("parseFlags rollCfg: %v", err)
+	}
+	candDeps := stubDeps(195000, 21760, 2)
+	candDeps.goos, candDeps.goarch = "linux", "amd64"
+	candDeps.now = func() time.Time { return time.Date(2027, 1, 2, 3, 0, 0, 0, time.UTC) }
+	if err := runWithDeps(rollCfg, &stdout, &stderr, candDeps); err != nil {
+		t.Fatalf("expected newer baseline to supersede stale rolling ledger, got: %v", err)
+	}
+}
+
 func TestCLIRollingLedgerFallsBackToBaselineWhenPlatformMissing(t *testing.T) {
 	dir := t.TempDir()
 	seedPath := filepath.Join(dir, "seed.jsonl")

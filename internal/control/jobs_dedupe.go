@@ -162,6 +162,9 @@ type jobDedupeScanState struct {
 
 // evaluateJobDedupePage classifies one batch-loaded dedupe page and reports whether dry-run drop can return immediately.
 func evaluateJobDedupePage(state *jobDedupeScanState, job domain.Job, lookup jobDedupeLookup, policy domain.DedupePolicy, impactDecision *impactDedupeDecision, allowPruning bool, candidateIDs []string, loaded []redisstore.LoadedEntity) (bool, error) {
+	if policy == domain.DedupeSupersedeQueue && state.superseded == nil && len(loaded) > 0 {
+		state.superseded = make([]domain.Job, 0, len(loaded))
+	}
 	for i, entry := range loaded {
 		existing, matched, isStale, err := classifyJobDedupeLoadedEntity(job, lookup, impactDecision, candidateIDs[i], entry)
 		if err != nil {

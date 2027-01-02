@@ -168,7 +168,7 @@ func TestRenderValkeyACLPerPlaneUsersAndErrors(t *testing.T) {
 	}
 }
 
-func TestRenderValkeyACLPerPlaneNodeSelectorsAndIsolation(t *testing.T) {
+func TestRenderValkeyACLPerPlaneNodeSelectors(t *testing.T) {
 	t.Parallel()
 	aclPath := filepath.Join(repoRootForTest(t), "configs", "valkey-acl.json")
 	rendered, err := RenderValkeyACLFromFile(aclPath, ValkeyACLOptions{
@@ -184,7 +184,7 @@ func TestRenderValkeyACLPerPlaneNodeSelectorsAndIsolation(t *testing.T) {
 		t.Fatalf("RenderValkeyACLFromFile(PerPlaneUsers): %v", err)
 	}
 	if err := ValidateRenderedValkeyACL(rendered); err != nil {
-		t.Fatalf("ValidateRenderedValkeyACL: %v", err)
+		t.Fatalf("ValidateRenderedValkeyACL(PerPlaneUsers): %v", err)
 	}
 
 	users := map[string]string{}
@@ -201,37 +201,27 @@ func TestRenderValkeyACLPerPlaneNodeSelectorsAndIsolation(t *testing.T) {
 		t.Fatalf("missing per-plane user lines in rendered ACL:\n%s", rendered)
 	}
 
-	for _, want := range []string{
-		"+get",
-		"+zscan",
-		"(%R~{tenant:ctl-system}:idx-draining-backfill-complete %RW~{tenant:ctl-system}:idx:draining %RW~{tenant:ctl-system}:ent:* +evalsha +script|load +waitaof +get +hget +hmget +zrange +zrangebyscore +zrem)",
-		"(%R~{tenant:ctl-cache-store}:ent:* %R~{tenant:ctl-pool}:ent:* %R~{tenant:ctl-secret-ref}:ent:* +hget +hmget)",
-	} {
+	wantDrainingSel := "(%R~{tenant:ctl-system}:idx-draining-backfill-complete %RW~{tenant:ctl-system}:idx:draining %RW~{tenant:ctl-system}:ent:* +evalsha +script|load +waitaof +get +hget +hmget +zrange +zrangebyscore +zrem)"
+	wantCacheSel := "(%R~{tenant:ctl-cache-store}:ent:* %R~{tenant:ctl-pool}:ent:* %R~{tenant:ctl-secret-ref}:ent:* +hget +hmget)"
+	for _, want := range []string{"+get", "+zscan", wantDrainingSel, wantCacheSel} {
 		if !strings.Contains(nodeLine, want) {
-			t.Errorf("orchestra_node ACL missing expected grant %q\nline: %s", want, nodeLine)
+			t.Errorf("orchestra_node ACL missing %q\nline: %s", want, nodeLine)
 		}
 	}
-
-	for _, forbidden := range []string{
-		"{tenant:*",
-		"{dpop:control:",
-		"{dpop:telemetry:",
-		"{tenant:exl}:lease:worker:control:",
-	} {
+	for _, forbidden := range []string{"{tenant:*", "{dpop:control:", "{dpop:telemetry:", "{tenant:exl}:lease:worker:control:"} {
 		if strings.Contains(nodeLine, forbidden) {
-			t.Errorf("orchestra_node ACL unexpectedly contains %q\nline: %s", forbidden, nodeLine)
+			t.Errorf("orchestra_node ACL must not contain %q\nline: %s", forbidden, nodeLine)
 		}
 	}
-
 	for _, notOnOthers := range []string{
 		"{tenant:ctl-system}:idx-draining-backfill-complete",
 		"{tenant:ctl-cache-store}:ent:*",
 	} {
 		if strings.Contains(relayLine, notOnOthers) {
-			t.Errorf("orchestra_relay ACL unexpectedly broadened with %q", notOnOthers)
+			t.Errorf("orchestra_relay ACL must not be broadened with %q\nline: %s", notOnOthers, relayLine)
 		}
 		if strings.Contains(telemetryLine, notOnOthers) {
-			t.Errorf("orchestra_telemetry ACL unexpectedly broadened with %q", notOnOthers)
+			t.Errorf("orchestra_telemetry ACL must not be broadened with %q\nline: %s", notOnOthers, telemetryLine)
 		}
 	}
 }

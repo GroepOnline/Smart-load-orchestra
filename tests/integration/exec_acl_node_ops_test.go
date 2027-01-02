@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -43,16 +42,6 @@ func mustMarshalJSON(t *testing.T, v any) json.RawMessage {
 		t.Fatalf("marshal %T: %v", v, err)
 	}
 	return raw
-}
-
-func requireNoPerm(t *testing.T, label string, err error) {
-	t.Helper()
-	if err == nil {
-		t.Fatalf("%s unexpectedly succeeded; want Valkey NOPERM", label)
-	}
-	if !strings.Contains(strings.ToUpper(err.Error()), "NOPERM") {
-		t.Fatalf("%s error = %v; want NOPERM", label, err)
-	}
 }
 
 func seedExecACLDrainAttempt(ctx context.Context, t *testing.T, controlClient *redis.ClusterClient, controlStore *redisstore.Store, now time.Time, poolID, sysID, attemptID, jobID string) {

@@ -32,19 +32,6 @@ func loadCanonicalExecRole(t *testing.T) redisstore.ACLRole {
 	return redisstore.ACLRole{}
 }
 
-func assertExactTokenSet(t *testing.T, label, raw string, want []string) {
-	t.Helper()
-	got := aclTokenSet(raw)
-	if len(got) != len(want) {
-		t.Errorf("%s = %q (len %d); want %v", label, raw, len(got), want)
-	}
-	for _, tok := range want {
-		if !got[tok] {
-			t.Errorf("%s missing %q (got %q)", label, tok, raw)
-		}
-	}
-}
-
 func TestCanonicalExecACLDrainReapAndCachePresignSelectors(t *testing.T) {
 	execRole := loadCanonicalExecRole(t)
 
