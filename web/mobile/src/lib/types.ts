@@ -2,12 +2,25 @@ export type TabId = "overview" | "runners" | "queue" | "approvals";
 export type RunnerFilter = "all" | "online" | "draining" | "paused";
 export type JobFilter = "all" | "queued" | "running" | "failed" | "awaiting_approval";
 export type StreamMode = "sse" | "ws" | "offline" | "reconnecting";
+export type JobInspectorTab = "summary" | "attempts" | "sidecars" | "cache";
+
+export interface OverviewCacheTelemetry {
+  hits: number;
+  misses: number;
+  remote_hits: number;
+  remote_misses: number;
+  remote_download_bytes: number;
+  remote_upload_bytes: number;
+  hit_rate?: number;
+}
 
 export interface TelemetryOverview {
   snapshot_cursor: string;
   systems: number;
   queued_jobs: number;
   awaiting_approval_jobs: number;
+  cache_telemetry?: OverviewCacheTelemetry;
+  active_sidecars?: number;
 }
 
 export interface SystemResources {
@@ -37,6 +50,22 @@ export interface SystemRecord {
   last_heartbeat_at?: string;
 }
 
+export interface ServiceContainerRecord {
+  name: string;
+  image: string;
+  ports?: number[];
+  env?: Record<string, string>;
+  readiness?: {
+    tcp_port?: number;
+    timeout_sec?: number;
+  };
+}
+
+export interface ResolvedJobOutputsRecord {
+  env?: Record<string, string>;
+  needs?: Record<string, string>;
+}
+
 export interface JobRecord {
   id: string;
   revision: number;
@@ -61,6 +90,44 @@ export interface JobRecord {
   handoff_mode?: string;
   system_id?: string;
   display_name?: string;
+  latest_attempt_id?: string;
+  attempt_count?: number;
+  service_refs?: string[];
+  services?: ServiceContainerRecord[];
+  resolved_outputs?: ResolvedJobOutputsRecord;
+}
+
+export interface AttemptCacheTelemetryRecord {
+  hits?: number;
+  misses?: number;
+  remote_hits?: number;
+  remote_misses?: number;
+  remote_download_bytes?: number;
+  remote_upload_bytes?: number;
+  remote_latency_ms?: number;
+}
+
+export interface AttemptRecord {
+  id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  job_id: string;
+  system_id: string;
+  state: "offered" | "claimed" | "running" | "reconciling" | "succeeded" | "failed" | "cancelled";
+  handoff_mode?: string;
+  isolation_class?: string;
+  measured_duration_ms?: number;
+  measured_usage?: number;
+  log_complete?: boolean;
+  executor_digest?: string;
+  cache_telemetry?: AttemptCacheTelemetryRecord;
+  outputs?: Record<string, string>;
+}
+
+export interface LogRecordItem {
+  offset: number;
+  message: string;
 }
 
 export interface ApprovalRecord {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // ReadFunc performs an authenticated GET request against a control-plane API
@@ -24,6 +26,9 @@ type JobDefaultInputs struct {
 	HandoffMode      string
 	EstimatedUnits   int64
 	BudgetID         string
+	DependsOn        []domain.JobDependency
+	ServiceRefs      []string
+	Services         []domain.ServiceContainer
 }
 
 // JobDefaults holds the resolved entity identifiers and defaults for a JobAdmission.
@@ -124,6 +129,15 @@ func BuildJobTemplate(ctx context.Context, read ReadFunc, in JobDefaultInputs) (
 	}
 	if resolved.BudgetID != "" {
 		doc["budget_id"] = resolved.BudgetID
+	}
+	if len(in.DependsOn) > 0 {
+		doc["depends_on"] = in.DependsOn
+	}
+	if len(in.ServiceRefs) > 0 {
+		doc["service_refs"] = in.ServiceRefs
+	}
+	if len(in.Services) > 0 {
+		doc["services"] = in.Services
 	}
 	encoded, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {

@@ -42,6 +42,7 @@ type Edge struct {
 	ToJobID        string                 `json:"to_job_id"`
 	AllowFailure   bool                   `json:"allow_failure"`
 	ArtifactInputs []domain.ArtifactInput `json:"artifact_inputs,omitempty"`
+	OutputInputs   []domain.OutputInput   `json:"output_inputs,omitempty"`
 	Status         string                 `json:"status"`
 }
 
@@ -66,6 +67,7 @@ type DepEdgeView struct {
 	AllowFailure   bool                   `json:"allow_failure"`
 	Status         string                 `json:"status,omitempty"`
 	ArtifactInputs []domain.ArtifactInput `json:"artifact_inputs,omitempty"`
+	OutputInputs   []domain.OutputInput   `json:"output_inputs,omitempty"`
 }
 
 // DepsReport is the structured JSON/table view for chef-cli job deps.
@@ -191,6 +193,7 @@ func BuildReport(graph Graph) DepsReport {
 				AllowFailure:   edge.AllowFailure,
 				Status:         displayEdgeStatus(edge.Status),
 				ArtifactInputs: edge.ArtifactInputs,
+				OutputInputs:   edge.OutputInputs,
 			})
 		}
 		if edge.FromJobID == graph.RootJobID {
@@ -202,6 +205,7 @@ func BuildReport(graph Graph) DepsReport {
 				AllowFailure:   edge.AllowFailure,
 				Status:         displayEdgeStatus(edge.Status),
 				ArtifactInputs: edge.ArtifactInputs,
+				OutputInputs:   edge.OutputInputs,
 			})
 		}
 	}
@@ -235,6 +239,27 @@ func formatArtifactInputsLabel(inputs []domain.ArtifactInput) string {
 		item := in.Path
 		if in.Dest != "" {
 			item += "->" + in.Dest
+		}
+		if in.Required {
+			item += "*"
+		}
+		parts = append(parts, item)
+	}
+	return strings.Join(parts, ",")
+}
+
+func formatOutputInputsLabel(inputs []domain.OutputInput) string {
+	if len(inputs) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(inputs))
+	for _, in := range inputs {
+		item := in.Key
+		switch {
+		case in.Env != "":
+			item += "=" + in.Env
+		case in.NeedsJobID != "":
+			item += "->needs." + in.NeedsJobID
 		}
 		if in.Required {
 			item += "*"
@@ -317,6 +342,9 @@ func writeDepEdgeSection(w io.Writer, title string, edges []DepEdgeView, include
 		}
 		if arts := formatArtifactInputsLabel(edge.ArtifactInputs); arts != "" {
 			fmt.Fprintf(&b, "  artifacts=%s", arts)
+		}
+		if outs := formatOutputInputsLabel(edge.OutputInputs); outs != "" {
+			fmt.Fprintf(&b, "  outputs=%s", outs)
 		}
 		if _, err := fmt.Fprintln(w, b.String()); err != nil {
 			return err

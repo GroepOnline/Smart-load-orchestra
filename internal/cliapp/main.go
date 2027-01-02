@@ -16,6 +16,7 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/cluster"
 	cliilb "github.com/GroepOnline/Smart-load-orchestra/internal/cli/ilb"
 	clionboard "github.com/GroepOnline/Smart-load-orchestra/internal/cli/onboard"
+	cliresources "github.com/GroepOnline/Smart-load-orchestra/internal/cli/resources"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/authcmd"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/clibase"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/offline"
@@ -57,6 +58,8 @@ var commands = map[string]commandFunc{
 	"health":              fixedGetCmd("/healthz"),
 	"ready":               fixedGetCmd("/readyz"),
 	"job":                 jobCmd,
+	"profile":             profileCmd,
+	"cache-store":         cacheStoreCmd,
 	"schedule":            scheduleCmd,
 	"event-trigger":       eventTriggerCmd,
 	"attempt":             telemetryIDGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
@@ -164,6 +167,8 @@ Commands:
   health       Read GET /healthz
   ready        Read GET /readyz
   job          List, inspect, create, template, submit batch/retry-subgraph, list attempts for, cancel, or retry control-plane jobs
+  profile      List or inspect execution profiles (service templates and cache store bindings)
+  cache-store  List or inspect CAS build cache store configurations
   schedule     List, inspect, create, update, pause, resume, trigger, backfill, or delete schedules
   event-trigger  List, inspect, create, update, delete, or dry-run evaluate event triggers
   attempt      Inspect one live runtime attempt
@@ -226,6 +231,25 @@ func newRemoteRequestFunc(ctx context.Context, controlEP, telemetryEP string) (m
 			}
 		},
 	}), nil
+}
+
+func resourceDeps() cliresources.Deps {
+	return cliresources.Deps{
+		ControlEnvName:  envControlEndpoint,
+		ResolveEndpoint: resolveEndpoint,
+		Read: func(ctx context.Context, endpoint, path string) ([]byte, error) {
+			return apiDoRead(ctx, "GET", endpoint+path, path, nil, nil, false)
+		},
+		ValidateID: resourceID,
+	}
+}
+
+func profileCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return cliresources.ProfileCommand(resourceDeps())(ctx, args, stdin, stdout, stderr)
+}
+
+func cacheStoreCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return cliresources.CacheStoreCommand(resourceDeps())(ctx, args, stdin, stdout, stderr)
 }
 
 func doctorCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
