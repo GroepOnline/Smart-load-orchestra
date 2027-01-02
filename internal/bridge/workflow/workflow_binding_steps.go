@@ -3,6 +3,7 @@ package workflow
 import (
 	"fmt"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	wfcache "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/cache"
 	wfoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/outputs"
 	"strconv"
 	"strings"
@@ -26,6 +27,7 @@ type portableWorkflowStepResult struct {
 	secondaryCheckout    *portableWorkflowPendingSecondaryCheckout
 	toolchain            *domain.ImpactToolchainRequirement
 	toolchainVersionFile string
+	cacheEntry           *wfcache.PendingEntry
 	artifact             *portableWorkflowArtifactStep
 	outputInputsByNeed   map[string][]domain.OutputInput
 }
@@ -140,8 +142,11 @@ func portableWorkflowUsesStep(index int, step *yaml.Node) (portableWorkflowStepR
 		}
 		return portableWorkflowStepResult{checkout: true, checkoutFetchDepth: checkout.fetchDepth}, nil
 	}
-	if requirement, versionFile, toolchainMatched, err := portableWorkflowToolchainStep(index, step, uses.Value); toolchainMatched || err != nil {
-		return portableWorkflowStepResult{toolchain: requirement, toolchainVersionFile: versionFile}, err
+	if requirement, versionFile, toolchainCache, toolchainMatched, err := portableWorkflowToolchainStep(index, step, uses.Value); toolchainMatched || err != nil {
+		return portableWorkflowStepResult{toolchain: requirement, toolchainVersionFile: versionFile, cacheEntry: toolchainCache}, err
+	}
+	if cacheEntry, cacheMatched, err := wfcache.ParseActionStep(index, step, uses.Value); cacheMatched || err != nil {
+		return portableWorkflowStepResult{cacheEntry: cacheEntry}, err
 	}
 	if artifact, artifactMatched, err := portableWorkflowArtifactActionStep(index, step, uses.Value); artifactMatched || err != nil {
 		return portableWorkflowStepResult{artifact: artifact}, err

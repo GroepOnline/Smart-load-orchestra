@@ -11,6 +11,116 @@ import (
 	"strings"
 )
 
+// PutWebhookDestinationWithBody Put Webhook Destination
+//
+// Put Webhook Destination.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/control/webhooks/out/{id} (the `PutWebhookDestination` operationId).
+func (c *Client) PutWebhookDestinationWithBody(ctx context.Context, id string, params *PutWebhookDestinationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutWebhookDestinationRequestWithBody(c.Server, id, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutWebhookDestination Put Webhook Destination
+//
+// Put Webhook Destination.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/control/webhooks/out/{id} (the `PutWebhookDestination` operationId).
+func (c *Client) PutWebhookDestination(ctx context.Context, id string, params *PutWebhookDestinationParams, body PutWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutWebhookDestinationRequest(c.Server, id, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewWebhookDestinationWithBody Preview Outbound Webhook Connector Template
+//
+// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
+func (c *Client) PreviewWebhookDestinationWithBody(ctx context.Context, id string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewWebhookDestinationRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PreviewWebhookDestination Preview Outbound Webhook Connector Template
+//
+// Render the declarative connector template envelope and flattened template variables for an outbound webhook destination without making an outbound HTTP request.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/control/webhooks/out/{id}/preview (the `PreviewWebhookDestination` operationId).
+func (c *Client) PreviewWebhookDestination(ctx context.Context, id string, body PreviewWebhookDestinationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPreviewWebhookDestinationRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// TestWebhookDestination Test Webhook Destination
+//
+// Send a synchronous signed webhook.ping probe to an outbound webhook destination without writing to the dead-letter queue.
+//
+// Corresponds with POST /v1/control/webhooks/out/{id}/test (the `TestWebhookDestination` operationId).
+func (c *Client) TestWebhookDestination(ctx context.Context, id string, params *TestWebhookDestinationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewTestWebhookDestinationRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetIdentity Get Identity
+//
+// Get Identity.
+//
+// Corresponds with GET /v1/control/whoami (the `GetIdentity` operationId).
+func (c *Client) GetIdentity(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetIdentityRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // NewGetAdapterTypeRequest constructs an http.Request for the GetAdapterType method
 func NewGetAdapterTypeRequest(server string, pType string) (*http.Request, error) {
 	var err error
@@ -12854,107 +12964,4 @@ func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON400() *BadRequest
 // GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
 func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON401() *Unauthorized {
 	return r.ApplicationproblemJSON401
-}
-
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
-}
-
-// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
-func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON404() *NotFound {
-	return r.ApplicationproblemJSON404
-}
-
-// GetApplicationproblemJSON412 returns the response for an HTTP 412 `application/problem+json` response
-func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON412() *PreconditionFailed {
-	return r.ApplicationproblemJSON412
-}
-
-// GetApplicationproblemJSON428 returns the response for an HTTP 428 `application/problem+json` response
-func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON428() *PreconditionRequired {
-	return r.ApplicationproblemJSON428
-}
-
-// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
-func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
-	return r.ApplicationproblemJSON503
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r DeleteExclusiveLeaseResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r DeleteExclusiveLeaseResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r DeleteExclusiveLeaseResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r DeleteExclusiveLeaseResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-// GetExclusiveLeaseResponse200Headers the declared response headers of an HTTP 200 response for GetExclusiveLease
-type GetExclusiveLeaseResponse200Headers struct {
-	ETag *string
-}
-
-type GetExclusiveLeaseResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *ExclusiveLease
-	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
-	ApplicationproblemJSON400 *BadRequest
-	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
-	ApplicationproblemJSON401 *Unauthorized
-	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
-	ApplicationproblemJSON403 *Forbidden
-	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
-	ApplicationproblemJSON404 *NotFound
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *UnexpectedError
-	// Headers200 the parsed response headers for an HTTP 200 response
-	Headers200 *GetExclusiveLeaseResponse200Headers
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r GetExclusiveLeaseResponse) GetJSON200() *ExclusiveLease {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
-func (r GetExclusiveLeaseResponse) GetApplicationproblemJSON400() *BadRequest {
-	return r.ApplicationproblemJSON400
-}
-
-// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
-func (r GetExclusiveLeaseResponse) GetApplicationproblemJSON401() *Unauthorized {
-	return r.ApplicationproblemJSON401
-}
-
-// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
-func (r GetExclusiveLeaseResponse) GetApplicationproblemJSON403() *Forbidden {
-	return r.ApplicationproblemJSON403
 }

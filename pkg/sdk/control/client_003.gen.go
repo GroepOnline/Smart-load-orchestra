@@ -9,6 +9,81 @@ import (
 	"strings"
 )
 
+// ConfigureILBCanaryWithBodyWithResponse Configure ILB Canary
+//
+// Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/policy/ilb/canary (the `ConfigureILBCanary` operationId).
+func (c *ClientWithResponses) ConfigureILBCanaryWithBodyWithResponse(ctx context.Context, params *ConfigureILBCanaryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConfigureILBCanaryResponse, error) {
+	rsp, err := c.ConfigureILBCanaryWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConfigureILBCanaryResponse(rsp)
+}
+
+// ConfigureILBCanaryWithResponse Configure ILB Canary
+//
+// Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/policy/ilb/canary (the `ConfigureILBCanary` operationId).
+func (c *ClientWithResponses) ConfigureILBCanaryWithResponse(ctx context.Context, params *ConfigureILBCanaryParams, body ConfigureILBCanaryJSONRequestBody, reqEditors ...RequestEditorFn) (*ConfigureILBCanaryResponse, error) {
+	rsp, err := c.ConfigureILBCanary(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConfigureILBCanaryResponse(rsp)
+}
+
+// UpdateILBSLOGuardrailsWithBodyWithResponse Update ILB SLO Guardrails
+//
+// Updates SLO watchdog regression thresholds for live canary and post-promotion soak protection.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/policy/ilb/guardrails (the `UpdateILBSLOGuardrails` operationId).
+func (c *ClientWithResponses) UpdateILBSLOGuardrailsWithBodyWithResponse(ctx context.Context, params *UpdateILBSLOGuardrailsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateILBSLOGuardrailsResponse, error) {
+	rsp, err := c.UpdateILBSLOGuardrailsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateILBSLOGuardrailsResponse(rsp)
+}
+
+// UpdateILBSLOGuardrailsWithResponse Update ILB SLO Guardrails
+//
+// Updates SLO watchdog regression thresholds for live canary and post-promotion soak protection.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/control/policy/ilb/guardrails (the `UpdateILBSLOGuardrails` operationId).
+func (c *ClientWithResponses) UpdateILBSLOGuardrailsWithResponse(ctx context.Context, params *UpdateILBSLOGuardrailsParams, body UpdateILBSLOGuardrailsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateILBSLOGuardrailsResponse, error) {
+	rsp, err := c.UpdateILBSLOGuardrails(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateILBSLOGuardrailsResponse(rsp)
+}
+
+// PromoteShadowILBPolicyWithBodyWithResponse Promote Shadow ILB Policy
+//
+// Promotes the staged shadow ILB policy to active after server-side observation, window, and zero-safety-violation gates pass.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/control/policy/ilb/promote (the `PromoteShadowILBPolicy` operationId).
+func (c *ClientWithResponses) PromoteShadowILBPolicyWithBodyWithResponse(ctx context.Context, params *PromoteShadowILBPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PromoteShadowILBPolicyResponse, error) {
+	rsp, err := c.PromoteShadowILBPolicyWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePromoteShadowILBPolicyResponse(rsp)
+}
+
 // PromoteShadowILBPolicyWithResponse Promote Shadow ILB Policy
 //
 // Promotes the staged shadow ILB policy to active after server-side observation, window, and zero-safety-violation gates pass.

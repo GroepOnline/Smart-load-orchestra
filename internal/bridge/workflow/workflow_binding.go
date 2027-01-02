@@ -13,6 +13,7 @@ import (
 	"golang.org/x/mod/modfile"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	wfcache "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/cache"
 	wfoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/bridge/workflow/services"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
@@ -96,6 +97,7 @@ type PortableWorkflowExecutionBinding struct {
 	ArtifactInputs          []domain.ArtifactInput
 	ArtifactDownloads       []PortableWorkflowArtifactDownload
 	MappedArtifactStepCount int64
+	CacheEntries            []domain.ImpactCacheEntry
 	Services                []domain.ServiceContainer
 }
 
@@ -155,7 +157,7 @@ func derivePortableWorkflowExecutionBinding(content []byte, blobSHA, jobID, comm
 		Outputs: jobOutputs, OutputInputsByNeed: wfoutputs.MergeByNeed(jobOutputInputs, derivation.outputInputsByNeed),
 		ArtifactPaths: derivation.artifactPaths, ArtifactUploads: derivation.artifactUploads,
 		ArtifactInputs: derivation.artifactInputs, ArtifactDownloads: derivation.artifactDownloads,
-		MappedArtifactStepCount: derivation.mappedArtifactSteps, Services: inlineServices,
+		MappedArtifactStepCount: derivation.mappedArtifactSteps, CacheEntries: derivation.cacheEntries, Services: inlineServices,
 	}, nil
 }
 
@@ -290,6 +292,8 @@ type portableWorkflowDerivation struct {
 	artifactInputs      []domain.ArtifactInput
 	artifactDownloads   []PortableWorkflowArtifactDownload
 	mappedArtifactSteps int64
+	pendingCaches       []wfcache.PendingEntry
+	cacheEntries        []domain.ImpactCacheEntry
 	outputInputsByNeed  map[string][]domain.OutputInput
 }
 
@@ -310,13 +314,23 @@ func (d *portableWorkflowDerivation) addStep(result portableWorkflowStepResult, 
 		return d.addSecondaryCheckout(result.secondaryCheckout, index)
 	}
 	if result.toolchain != nil {
-		return d.addToolchain(result, index)
+		if err := d.addToolchain(result, index); err != nil {
+			return err
+		}
+		if result.cacheEntry != nil {
+			d.pendingCaches = append(d.pendingCaches, *result.cacheEntry)
+		}
+		return nil
 	}
 	if result.artifact != nil {
 		return d.addArtifactStep(result.artifact, index)
 	}
 	if !d.checkoutSeen {
-		return fmt.Errorf("workflow run step %d precedes pinned checkout materialization", index)
+		return fmt.Errorf("workflow step %d precedes pinned checkout materialization", index)
+	}
+	if result.cacheEntry != nil {
+		d.pendingCaches = append(d.pendingCaches, *result.cacheEntry)
+		return nil
 	}
 	d.outputInputsByNeed = wfoutputs.MergeByNeed(d.outputInputsByNeed, result.outputInputsByNeed)
 	d.scripts = append(d.scripts, result.script)
@@ -383,6 +397,11 @@ func derivePortableWorkflowRunScripts(steps *yaml.Node, inheritedEnv map[string]
 	if err := resolvePortableWorkflowVersionFiles(derivation.requirements, derivation.pendingVersionFiles, fileResolver); err != nil {
 		return nil, err
 	}
+	cacheEntries, err := wfcache.ResolveEntries(derivation.pendingCaches, wfcache.FileResolver(fileResolver), ErrWorkflowCommandBindingUnverified)
+	if err != nil {
+		return nil, err
+	}
+	derivation.cacheEntries = cacheEntries
 	secondaryCheckouts, err := resolvePortableWorkflowSecondaryCheckouts(derivation.pendingSecondary, secondaryResolver)
 	if err != nil {
 		return nil, err

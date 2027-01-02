@@ -7,6 +7,109 @@ import (
 	"net/http"
 )
 
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
+// GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
+func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON404() *NotFound {
+	return r.ApplicationproblemJSON404
+}
+
+// GetApplicationproblemJSON412 returns the response for an HTTP 412 `application/problem+json` response
+func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON412() *PreconditionFailed {
+	return r.ApplicationproblemJSON412
+}
+
+// GetApplicationproblemJSON428 returns the response for an HTTP 428 `application/problem+json` response
+func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON428() *PreconditionRequired {
+	return r.ApplicationproblemJSON428
+}
+
+// GetApplicationproblemJSON503 returns the response for an HTTP 503 `application/problem+json` response
+func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSON503() *IntrospectionUnavailable {
+	return r.ApplicationproblemJSON503
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DeleteExclusiveLeaseResponse) GetApplicationproblemJSONDefault() *UnexpectedError {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteExclusiveLeaseResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteExclusiveLeaseResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteExclusiveLeaseResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteExclusiveLeaseResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetExclusiveLeaseResponse200Headers the declared response headers of an HTTP 200 response for GetExclusiveLease
+type GetExclusiveLeaseResponse200Headers struct {
+	ETag *string
+}
+
+type GetExclusiveLeaseResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ExclusiveLease
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+	// ApplicationproblemJSON401 the response for an HTTP 401 `application/problem+json` response
+	ApplicationproblemJSON401 *Unauthorized
+	// ApplicationproblemJSON403 the response for an HTTP 403 `application/problem+json` response
+	ApplicationproblemJSON403 *Forbidden
+	// ApplicationproblemJSON404 the response for an HTTP 404 `application/problem+json` response
+	ApplicationproblemJSON404 *NotFound
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *UnexpectedError
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetExclusiveLeaseResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetExclusiveLeaseResponse) GetJSON200() *ExclusiveLease {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r GetExclusiveLeaseResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetApplicationproblemJSON401 returns the response for an HTTP 401 `application/problem+json` response
+func (r GetExclusiveLeaseResponse) GetApplicationproblemJSON401() *Unauthorized {
+	return r.ApplicationproblemJSON401
+}
+
+// GetApplicationproblemJSON403 returns the response for an HTTP 403 `application/problem+json` response
+func (r GetExclusiveLeaseResponse) GetApplicationproblemJSON403() *Forbidden {
+	return r.ApplicationproblemJSON403
+}
+
 // GetApplicationproblemJSON404 returns the response for an HTTP 404 `application/problem+json` response
 func (r GetExclusiveLeaseResponse) GetApplicationproblemJSON404() *NotFound {
 	return r.ApplicationproblemJSON404
@@ -11107,79 +11210,4 @@ func (c *ClientWithResponses) RunILBAutoresearchWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseRunILBAutoresearchResponse(rsp)
-}
-
-// ConfigureILBCanaryWithBodyWithResponse Configure ILB Canary
-//
-// Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/policy/ilb/canary (the `ConfigureILBCanary` operationId).
-func (c *ClientWithResponses) ConfigureILBCanaryWithBodyWithResponse(ctx context.Context, params *ConfigureILBCanaryParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConfigureILBCanaryResponse, error) {
-	rsp, err := c.ConfigureILBCanaryWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseConfigureILBCanaryResponse(rsp)
-}
-
-// ConfigureILBCanaryWithResponse Configure ILB Canary
-//
-// Updates the deterministic weighted canary split and optional SLO guardrails for a staged shadow ILB policy.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/policy/ilb/canary (the `ConfigureILBCanary` operationId).
-func (c *ClientWithResponses) ConfigureILBCanaryWithResponse(ctx context.Context, params *ConfigureILBCanaryParams, body ConfigureILBCanaryJSONRequestBody, reqEditors ...RequestEditorFn) (*ConfigureILBCanaryResponse, error) {
-	rsp, err := c.ConfigureILBCanary(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseConfigureILBCanaryResponse(rsp)
-}
-
-// UpdateILBSLOGuardrailsWithBodyWithResponse Update ILB SLO Guardrails
-//
-// Updates SLO watchdog regression thresholds for live canary and post-promotion soak protection.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/policy/ilb/guardrails (the `UpdateILBSLOGuardrails` operationId).
-func (c *ClientWithResponses) UpdateILBSLOGuardrailsWithBodyWithResponse(ctx context.Context, params *UpdateILBSLOGuardrailsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateILBSLOGuardrailsResponse, error) {
-	rsp, err := c.UpdateILBSLOGuardrailsWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateILBSLOGuardrailsResponse(rsp)
-}
-
-// UpdateILBSLOGuardrailsWithResponse Update ILB SLO Guardrails
-//
-// Updates SLO watchdog regression thresholds for live canary and post-promotion soak protection.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with PUT /v1/control/policy/ilb/guardrails (the `UpdateILBSLOGuardrails` operationId).
-func (c *ClientWithResponses) UpdateILBSLOGuardrailsWithResponse(ctx context.Context, params *UpdateILBSLOGuardrailsParams, body UpdateILBSLOGuardrailsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateILBSLOGuardrailsResponse, error) {
-	rsp, err := c.UpdateILBSLOGuardrails(ctx, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseUpdateILBSLOGuardrailsResponse(rsp)
-}
-
-// PromoteShadowILBPolicyWithBodyWithResponse Promote Shadow ILB Policy
-//
-// Promotes the staged shadow ILB policy to active after server-side observation, window, and zero-safety-violation gates pass.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/control/policy/ilb/promote (the `PromoteShadowILBPolicy` operationId).
-func (c *ClientWithResponses) PromoteShadowILBPolicyWithBodyWithResponse(ctx context.Context, params *PromoteShadowILBPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PromoteShadowILBPolicyResponse, error) {
-	rsp, err := c.PromoteShadowILBPolicyWithBody(ctx, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParsePromoteShadowILBPolicyResponse(rsp)
 }
