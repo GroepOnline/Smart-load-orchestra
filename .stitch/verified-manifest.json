@@ -5,11 +5,13 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "d8822f67fbce4bf1ba1a2a5a7b1b15f88826d19d",
-  "base_tree_sha": "737642b0eaefbd3a8c7ce3025b7570435f1a82ef",
-  "diff_digest_sha256": "e50657eea671ad1dbdbeea4921acef18784abd64945eff15c4ef87f882540666",
+  "base_sha": "caff26a4f90a9be47ed3d74de5df63af865da92f",
+  "base_tree_sha": "dd8afb56a82d0e3dcfbb3c77fc063fccf560893e",
+  "diff_digest_sha256": "1ea1f05c7f2c5f0c3e81a64634af0934d4df324c3fc883dab7af44e43548ebd7",
   "checks": [
-    "verify-gate"
+    "hygiene",
+    "slo-tool-contract-tests",
+    "verify-ts-sdk"
   ],
   "changed_files": [
     {
