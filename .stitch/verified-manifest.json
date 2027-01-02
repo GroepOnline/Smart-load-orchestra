@@ -5,9 +5,9 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "40fd5e1a61cf26b43cb75ed2fd76a897fc32d11b",
-  "base_tree_sha": "bd809833e7db8990be6617bfc493fdad6a04530b",
-  "diff_digest_sha256": "009fbd4ae6c8d4efe9e670e456a6ce778c1079b4f31b8bc507346aaefd45110f",
+  "base_sha": "eda0057a5080311f3af20cd639292e63d3b9d196",
+  "base_tree_sha": "cf3e226104fead1654e98dfa9ebbc59303c5788b",
+  "diff_digest_sha256": "48392259cdb403a8a6f937e11330f6ec9e6939aceaa5d3f9e13b6c702fc260a3",
   "checks": [
     "verify-gate"
   ],
@@ -53,19 +53,19 @@
       "sha256": "9dad7e081f36eb798e7f7caa371b4e85190fa88ac9362c0c6e145a0cc43185d7"
     },
     {
-      "path": "internal/mobileui/dist/assets/index-DvprCey9.js",
+      "path": "internal/mobileui/dist/assets/index-Bebip9Gk.js",
       "status": "A",
-      "sha256": "216f23ae809d7b42932e84d829322f134978e8332e225ab556152793045624cf"
+      "sha256": "563b5ebb6dc81000d697501eee6e456c838d7c38a87ee607897216aa0cf1b488"
     },
     {
-      "path": "internal/mobileui/dist/assets/index-jVy6jeRs.js",
+      "path": "internal/mobileui/dist/assets/index-Q2DsOrEM.js",
       "status": "D",
       "sha256": ""
     },
     {
       "path": "internal/mobileui/dist/index.html",
       "status": "M",
-      "sha256": "5f2ce6797c241c2ea1d2b93509209ce6209d2eaf9db09bc0dc1f24b7c141c012"
+      "sha256": "b8487c76e0517fd585f6bbf00f47cab1e860e0cd1d00d18c66b899a81575ec8c"
     },
     {
       "path": "internal/telemetryapi/diagnostics/bounds.go",
@@ -135,7 +135,7 @@
     {
       "path": "web/mobile/src/lib/store.svelte.ts",
       "status": "M",
-      "sha256": "271ce6ebb05d8f494af65ff5533dfdbb0e39acbd4c0266d1d4c38adbb740f831"
+      "sha256": "2b3abcf119e0aebd56dac5eaa7066f0a9e578fcc1e70c429236e29ac3511eba9"
     },
     {
       "path": "web/mobile/src/lib/types.ts",

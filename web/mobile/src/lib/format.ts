@@ -13,7 +13,10 @@ export function formatRelativeTime(iso: string | undefined, nowMs = Date.now()):
   return `${Math.floor(diffHr / 24)}d ago`;
 }
 
-export function formatRemaining(iso: string | undefined, nowMs = Date.now()): {
+export function formatRemaining(
+  iso: string | undefined,
+  nowMs = Date.now(),
+): {
   label: string;
   shortLabel: string;
   percent: number;

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	bridgepolicy "github.com/GroepOnline/Smart-load-orchestra/internal/bridge/policy"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 // RenderBundleOptions configures generation of a self-contained deployment bundle directory.
@@ -286,7 +287,20 @@ func prepareControlPlaneConfig(repoRoot *os.Root, audience, dispatchMode string)
 		doc["auth"] = authMap
 	}
 	authMap["audience"] = audience
-	return marshalIndentedJSON(doc)
+	out, err := marshalIndentedJSON(doc)
+	if err != nil {
+		return nil, err
+	}
+	var rendered struct {
+		DefaultDispatchMode domain.DispatchMode `json:"default_dispatch_mode"`
+	}
+	if err := json.Unmarshal(out, &rendered); err != nil {
+		return nil, fmt.Errorf("validate rendered control-plane.json: %w", err)
+	}
+	if !rendered.DefaultDispatchMode.Valid() {
+		return nil, fmt.Errorf("validate rendered control-plane.json: invalid default_dispatch_mode %q", rendered.DefaultDispatchMode)
+	}
+	return out, nil
 }
 
 func preparePlatformPolicyConfig(repoRoot *os.Root, relPath, dispatchMode string) ([]byte, error) {
@@ -299,7 +313,18 @@ func preparePlatformPolicyConfig(repoRoot *os.Root, relPath, dispatchMode string
 		return nil, fmt.Errorf("decode platform-policy.json: %w", err)
 	}
 	doc["dispatch_mode"] = dispatchMode
-	return marshalIndentedJSON(doc)
+	out, err := marshalIndentedJSON(doc)
+	if err != nil {
+		return nil, err
+	}
+	var policy domain.PlatformPolicy
+	if err := json.Unmarshal(out, &policy); err != nil {
+		return nil, fmt.Errorf("validate rendered platform-policy.json: %w", err)
+	}
+	if err := policy.Validate(); err != nil {
+		return nil, fmt.Errorf("validate rendered platform-policy.json: %w", err)
+	}
+	return out, nil
 }
 
 func marshalIndentedJSON(v any) ([]byte, error) {

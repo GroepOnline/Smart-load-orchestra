@@ -301,7 +301,9 @@ test("SSE connectSse signs DPoP proofs, retries DPoP-Nonce 401, and refreshes ex
       dpopKeyStore,
       pkceStorage,
       sessionStorage,
-      navigate: () => {/* empty */},
+      navigate: () => {
+        /* empty */
+      },
       authConfig: {
         oauth_enabled: true,
         issuer: "https://auth.example.test",
@@ -385,10 +387,10 @@ test("WebSocket fallback uses Sec-WebSocket-Protocol ticket auth and resyncs ove
 
       if (url.includes("/v1/telemetry/ws-tickets")) {
         ticketSeq += 1;
-        return new Response(
-          JSON.stringify({ ticket: `ws-tok-${ticketSeq}`, expires_at: "2027-01-01T00:05:00Z" }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        );
+        return new Response(JSON.stringify({ ticket: `ws-tok-${ticketSeq}`, expires_at: "2027-01-01T00:05:00Z" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
 
       // Cursor-expired probe returns HTTP 410 ERR_CURSOR_EXPIRED.
@@ -470,7 +472,11 @@ test("WebSocket fallback uses Sec-WebSocket-Protocol ticket auth and resyncs ove
     }
     assert.equal(dialCalls.length, 1);
     assert.equal(dialCalls[0].url, "wss://cluster.example.test/v1/telemetry/ws?cursor=expired-cursor-1");
-    assert.equal(new URL(dialCalls[0].url).searchParams.get("ticket"), null, "ticket must never appear in query string");
+    assert.equal(
+      new URL(dialCalls[0].url).searchParams.get("ticket"),
+      null,
+      "ticket must never appear in query string",
+    );
     assert.deepEqual(dialCalls[0].protocols, ["ticket.ws-tok-1"]);
 
     // Simulate handshake failure before open (e.g. HTTP 410 cursor expired), triggering probe + overview resync + reconnect.
@@ -517,7 +523,11 @@ test("Auth UI components use plain operator copy and strip callback query params
     ["TopBar.svelte", topBar],
     ["ReconnectBanner.svelte", banner],
   ]) {
-    assert.doesNotMatch(src, /sessionStorage|localStorage|IndexedDB|PKCE|S256|code_challenge/i, `${name} must use plain operator copy`);
+    assert.doesNotMatch(
+      src,
+      /sessionStorage|localStorage|IndexedDB|PKCE|S256|code_challenge/i,
+      `${name} must use plain operator copy`,
+    );
   }
   assert.match(authSheet, /Sign in with OAuth/);
   assert.match(authSheet, /Sign out/);

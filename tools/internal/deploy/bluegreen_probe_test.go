@@ -163,7 +163,7 @@ func TestRolloutRejectsInvalidLiveProbeURLBeforeSSH(t *testing.T) {
 				ProbeInterval:      time.Millisecond,
 			}
 			if tc.env == EnvProduction {
-				cfg.DispatchMode = DispatchActive
+				cfg.DispatchMode = DispatchLive
 				cfg.RedisAddr = "valkey.prod.internal:6379"
 				cfg.StagingReportPath = stagingPath
 			}
