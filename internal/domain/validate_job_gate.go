@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-const maxOutputKeys, maxOutputKeyB, maxOutputValB, maxOutputTotB = 64, 128, 8 * 1024, 64 * 1024
+const maxOutputKeys, maxOutputKeyB, maxOutputValB, maxOutputTotB = 64, 64, 8 * 1024, 64 * 1024
 
 // ServiceContainer declares an ephemeral OCI sidecar container on the attempt bridge network.
 type ServiceContainer struct {
@@ -127,7 +127,8 @@ func (r *ResolvedJobOutputs) Clone() *ResolvedJobOutputs {
 }
 
 func validOutputKey(k string) bool {
-	return k != "" && len(k) <= maxOutputKeyB && utf8.ValidString(k) && !strings.ContainsAny(k, "=\r\n\x00 \t")
+	s := func(c byte) bool { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' }
+	return validServiceIdent(k, maxOutputKeyB, s, func(c byte) bool { return s(c) || (c >= '0' && c <= '9') || c == '.' || c == '-' })
 }
 
 var forbiddenOutputEnv = map[string]bool{"PATH": true, "CI": true, "GIT_TERMINAL_PROMPT": true, "CHEF_OUTPUT": true, "PWD": true, "OLDPWD": true, "SHLVL": true, "_": true, "HOME": true, "TMPDIR": true, "TEMP": true, "TMP": true, "GOPATH": true, "GOMODCACHE": true, "CARGO_HOME": true, "RUSTUP_HOME": true}
@@ -224,10 +225,8 @@ func (j Job) IsApprovalGate() bool { return j.Kind == JobKindApprovalGate }
 
 func (j *Job) validateApprovalGate() error {
 	const kind = KindJob
-	if j.SourceID != "" {
-		if err := checkRef(kind, "source_id", j.SourceID, KindSource); err != nil {
-			return err
-		}
+	if err := checkRef(kind, "source_id", j.SourceID, KindSource); j.SourceID != "" && err != nil {
+		return err
 	}
 	if err := firstErr(
 		checkNonEmpty(kind, "tenant_id", j.TenantID), checkNonEmpty(kind, "trust_tier", j.TrustTier), checkNonEmpty(kind, "idempotency_key", j.IdempotencyKey),
