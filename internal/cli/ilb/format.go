@@ -24,24 +24,25 @@ var ifMatchRevision = regexp.MustCompile(`^[0-9]+$`)
 // PolicyStatus mirrors the /v1/control/policy/ilb JSON response without pulling
 // server-side control/storage packages into edge binaries.
 type PolicyStatus struct {
-	PolicyRevision     int64           `json:"policy_revision"`
-	ActiveRevision     int64           `json:"active_revision"`
-	ActiveDigest       string          `json:"active_digest"`
-	ActivePolicy       json.RawMessage `json:"active_policy,omitempty"`
-	PromotedAt         *time.Time      `json:"promoted_at,omitempty"`
-	HasPrevious        bool            `json:"has_previous"`
-	PreviousDigest     string          `json:"previous_digest,omitempty"`
-	HasShadow          bool            `json:"has_shadow"`
-	ShadowRevision     int64           `json:"shadow_revision,omitempty"`
-	ShadowDigest       string          `json:"shadow_digest,omitempty"`
-	ShadowStats        *ShadowStats    `json:"shadow_stats,omitempty"`
-	CanaryWeightPct    int             `json:"canary_weight_pct"`
-	CanaryStats        *CanaryStats    `json:"canary_stats,omitempty"`
-	ActiveStats        *CanaryStats    `json:"active_stats,omitempty"`
-	SLOGuardrails      SLOGuardrails   `json:"slo_guardrails"`
-	LastRollbackReason string          `json:"last_rollback_reason,omitempty"`
-	LastRollbackAt     *time.Time      `json:"last_rollback_at,omitempty"`
-	SyncStatus         SyncStatus      `json:"sync_status"`
+	PolicyRevision     int64               `json:"policy_revision"`
+	ActiveRevision     int64               `json:"active_revision"`
+	ActiveDigest       string              `json:"active_digest"`
+	ActivePolicy       json.RawMessage     `json:"active_policy,omitempty"`
+	PromotedAt         *time.Time          `json:"promoted_at,omitempty"`
+	HasPrevious        bool                `json:"has_previous"`
+	PreviousDigest     string              `json:"previous_digest,omitempty"`
+	HasShadow          bool                `json:"has_shadow"`
+	ShadowRevision     int64               `json:"shadow_revision,omitempty"`
+	ShadowDigest       string              `json:"shadow_digest,omitempty"`
+	ShadowStats        *ShadowStats        `json:"shadow_stats,omitempty"`
+	CanaryWeightPct    int                 `json:"canary_weight_pct"`
+	CanaryStats        *CanaryStats        `json:"canary_stats,omitempty"`
+	ActiveStats        *CanaryStats        `json:"active_stats,omitempty"`
+	SLOGuardrails      SLOGuardrails       `json:"slo_guardrails"`
+	LastRollbackReason string              `json:"last_rollback_reason,omitempty"`
+	LastRollbackAt     *time.Time          `json:"last_rollback_at,omitempty"`
+	SyncStatus         SyncStatus          `json:"sync_status"`
+	AutoresearchStatus *AutoresearchStatus `json:"autoresearch_status,omitempty"`
 }
 
 // ShadowStats mirrors ILBShadowStats from the control plane contract.
@@ -432,6 +433,7 @@ func writeILBStatusTable(w io.Writer, st PolicyStatus) error {
 	if st.LastRollbackReason != "" {
 		rows = append(rows, [2]string{"last_rollback_reason", st.LastRollbackReason})
 	}
+	rows = appendAutoresearchStatusRows(rows, st.AutoresearchStatus)
 	for _, row := range rows {
 		if _, err := fmt.Fprintf(tw, "%s\t%s\n", row[0], row[1]); err != nil {
 			return err

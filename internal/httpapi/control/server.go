@@ -58,7 +58,7 @@ func isILBMutationPath(method, path string) (matched, optionalBody bool) {
 		}
 	case http.MethodPost:
 		switch path {
-		case "/v1/control/policy/ilb/promote", "/v1/control/policy/ilb/rollback":
+		case "/v1/control/policy/ilb/promote", "/v1/control/policy/ilb/rollback", "/v1/control/policy/ilb/autoresearch":
 			return true, true
 		}
 	}

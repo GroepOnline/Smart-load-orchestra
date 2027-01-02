@@ -44,7 +44,7 @@ export {
 };
 
 export const ORCHESTRA_CONTRACT_DIGESTS = {
-  "control-v1.yaml": "0b2f6cfbe988d31b18b499e5a6ffe43f7df7271728b602aa32616c220b494705",
+  "control-v1.yaml": "1c66f51e43881185dedd8eda60d7ef723e791c1096d1a766a5e11c6fadd0aa62",
   "node-v1.yaml": "0d8267f4ffde52fb02004520b202750537a05746d57ba682b94384aaf6c9f020",
   "telemetry-v1.yaml": "ca19bde118772db984655652c2879346866080eb4911f72b0d45c3e46a09591d",
 } as const;
@@ -213,6 +213,7 @@ export const ORCHESTRA_PATHS = {
   RetryJobSubgraph: "/v1/control/jobs/{id}/retry-subgraph",
   RollbackILBPolicy: "/v1/control/policy/ilb/rollback",
   RollbackRule: "/v1/control/rules/{id}/rollback",
+  RunILBAutoresearch: "/v1/control/policy/ilb/autoresearch",
   StageShadowILBPolicy: "/v1/control/policy/ilb/shadow",
   StreamAttemptLogs: "/v1/telemetry/attempts/{attId}/logs/stream",
   StreamEvents: "/v1/telemetry/events/stream",

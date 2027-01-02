@@ -137,6 +137,7 @@ export const CONTROL_OPERATIONS = {
   RetryJobSubgraph: { operationId: "RetryJobSubgraph", method: "POST", path: "/v1/control/jobs/{id}/retry-subgraph", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
   RollbackILBPolicy: { operationId: "RollbackILBPolicy", method: "POST", path: "/v1/control/policy/ilb/rollback", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   RollbackRule: { operationId: "RollbackRule", method: "POST", path: "/v1/control/rules/{id}/rollback", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
+  RunILBAutoresearch: { operationId: "RunILBAutoresearch", method: "POST", path: "/v1/control/policy/ilb/autoresearch", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   StageShadowILBPolicy: { operationId: "StageShadowILBPolicy", method: "PUT", path: "/v1/control/policy/ilb/shadow", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   SyncPricing: { operationId: "SyncPricing", method: "POST", path: "/v1/control/pricing/sync", contract: "control-v1.yaml", pathParams: [] as const, isWrite: true },
   TestSystem: { operationId: "TestSystem", method: "POST", path: "/v1/control/systems/{id}/test", contract: "control-v1.yaml", pathParams: ["id"] as const, isWrite: true },
@@ -273,6 +274,7 @@ export interface OrchestraControlOperations {
   retryJobSubgraph<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   rollbackILBPolicy<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   rollbackRule<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
+  runILBAutoresearch<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   stageShadowILBPolicy<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   syncPricing<T = Record<string, unknown>>(options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
   testSystem<T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions): Promise<OrchestraJsonResult<T>>;
@@ -410,6 +412,7 @@ export function createControlOperations(exec: OrchestraOperationExecutor): Orche
     retryJobSubgraph: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.RetryJobSubgraph, params, options),
     rollbackILBPolicy: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.RollbackILBPolicy, undefined, options),
     rollbackRule: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.RollbackRule, params, options),
+    runILBAutoresearch: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.RunILBAutoresearch, undefined, options),
     stageShadowILBPolicy: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.StageShadowILBPolicy, undefined, options),
     syncPricing: <T = Record<string, unknown>>(options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.SyncPricing, undefined, options),
     testSystem: <T = Record<string, unknown>>(params: { id: string }, options?: OrchestraWriteOptions) => exec<T>(CONTROL_OPERATIONS.TestSystem, params, options),

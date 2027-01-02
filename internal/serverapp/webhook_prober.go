@@ -106,6 +106,10 @@ func buildControlPlaneApprovalRequired(actions []string) map[domain.ApprovalActi
 
 func buildControlPlaneService(cfg controlPlaneFile, stores controlPlaneStores, validator *bootstrap.Validator, clk systemClock, ids *domain.ULIDGenerator, webhookProber controlsvc.WebhookProber, writePin redisstore.Pin, pin redisstore.SlotClientProvider) (*controlsvc.Service, error) {
 	required := buildControlPlaneApprovalRequired(cfg.ApprovalRequiredActions)
+	replayExporter, err := newRemoteTelemetryReplayExporterFromEnv(cfg)
+	if err != nil {
+		return nil, err
+	}
 	return controlsvc.NewService(controlsvc.Config{
 		Planes: []string{domain.Control}, SchemaCount: len(domain.EntityKinds()),
 		IdemInflightTTL: time.Duration(cfg.IdempotencyInflightTTLMS) * time.Millisecond, IdemDoneTTL: time.Duration(cfg.IdempotencyDoneTTLMS) * time.Millisecond,
@@ -117,6 +121,7 @@ func buildControlPlaneService(cfg controlPlaneFile, stores controlPlaneStores, v
 	}, controlsvc.Dependencies{
 		Entities: stores.entities, Aux: stores.entities, Leases: stores.leases, Outbox: stores.outbox,
 		Idempotency: stores.idem, Validator: validator, Clock: clk, IDs: ids,
-		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin), ILBPolicyOptimizer: ilbreplayopt.NewControlOptimizer(),
+		WebhookProber: webhookProber, Attempts: stores.attempts, AttemptPin: writePin, Push: redisstore.NewPushFabric(pin),
+		ILBReplayExporter: replayExporter, ILBPolicyOptimizer: ilbreplayopt.NewControlOptimizer(),
 	})
 }
