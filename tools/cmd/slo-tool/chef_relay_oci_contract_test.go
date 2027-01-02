@@ -16,6 +16,7 @@ var expectedOCIServices = []string{
 	"chef-relay",
 	"chef-runner",
 	"chef-bridge",
+	"chef-otlp-gateway",
 }
 
 func TestAllServiceDockerfilesUseNativeCrossCompile(t *testing.T) {
@@ -197,7 +198,7 @@ func verifyComposeManifestContract(t *testing.T, root, rel string) {
 	t.Helper()
 	doc := loadYAMLMap(t, filepath.Join(root, filepath.FromSlash(rel)))
 	services, _ := doc["services"].(map[string]any)
-	for _, svc := range []string{"valkey", "chef-server", "chef-relay", "chef-runner", "chef-bridge"} {
+	for _, svc := range []string{"valkey", "chef-server", "chef-relay", "chef-runner", "chef-bridge", "chef-otlp-gateway"} {
 		if _, ok := services[svc]; !ok {
 			t.Errorf("%s missing service %q", rel, svc)
 		}

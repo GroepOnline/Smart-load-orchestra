@@ -237,10 +237,11 @@ func writeStagedBundle(outputDir string, files []stagedBundleFile) error {
 	return nil
 }
 
-// RenderDotEnv builds the .env file pinning all four OCI images by immutable sha256 digest
+// RenderDotEnv builds the .env file pinning all five OCI images by immutable sha256 digest
 // and setting blue-green color ports, canary policy, Valkey address, and dispatch mode.
 func RenderDotEnv(profile EnvironmentProfile, m ImageManifest, color, dispatchMode, audience, issuer, redisAddr, canaryPolicy string) string {
 	serverPort, relayPort, bridgePort := profile.PortsForColor(color)
+	otlpGatewayPort := profile.OTLPGatewayPortForColor(color)
 	policyName := defaultIfEmpty(canaryPolicy, DefaultCanaryPolicy)
 	lines := []string{
 		"ORCHESTRA_ENV=" + profile.Name,
@@ -259,10 +260,12 @@ func RenderDotEnv(profile EnvironmentProfile, m ImageManifest, color, dispatchMo
 		fmt.Sprintf("ORCHESTRA_SERVER_PORT=%d", serverPort),
 		fmt.Sprintf("ORCHESTRA_RELAY_PORT=%d", relayPort),
 		fmt.Sprintf("ORCHESTRA_BRIDGE_PORT=%d", bridgePort),
+		fmt.Sprintf("ORCHESTRA_OTLP_GATEWAY_PORT=%d", otlpGatewayPort),
 		"CHEF_SERVER_IMAGE="+m.Images[ServiceServer].PinnedRef(),
 		"CHEF_RELAY_IMAGE="+m.Images[ServiceRelay].PinnedRef(),
 		"CHEF_RUNNER_IMAGE="+m.Images[ServiceRunner].PinnedRef(),
 		"CHEF_BRIDGE_IMAGE="+m.Images[ServiceBridge].PinnedRef(),
+		"CHEF_OTLP_GATEWAY_IMAGE="+m.Images[ServiceOTLPGateway].PinnedRef(),
 	)
 	return strings.Join(lines, "\n") + "\n"
 }

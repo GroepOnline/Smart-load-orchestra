@@ -57,6 +57,13 @@ func newTicker(c domain.Clock, d time.Duration) Ticker {
 type passGuard struct {
 	fence  int64
 	cancel context.CancelCauseFunc
+	live   *liveFence
+}
+
+func (c *Coordinator) updateActivePassExpiryLocked(fence int64, expiresAt time.Time) {
+	if c.activePass != nil && c.activePass.fence == fence {
+		c.activePass.live.updateExpiry(fence, expiresAt)
+	}
 }
 
 func resolveRenewPeriod(leaseWindow time.Duration) time.Duration {
@@ -192,6 +199,7 @@ func (c *Coordinator) recordRenewalSuccess(fence int64, monoNow, newExpiresAt ti
 	if c.held && c.fence == fence {
 		c.expiresAt = newExpiresAt
 		c.localDeadline = c.computeLocalDeadline(monoNow, newExpiresAt)
+		c.updateActivePassExpiryLocked(fence, newExpiresAt)
 		c.armDeadlineTimerLocked()
 	}
 	c.mu.Unlock()

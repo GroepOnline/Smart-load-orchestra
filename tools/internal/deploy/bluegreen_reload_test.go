@@ -47,8 +47,8 @@ func TestBlueGreenReloadHooksSymlinkRollbackDrainAndFourServiceProbes(t *testing
 		if err != nil {
 			t.Fatalf("Rollout failed: %v", err)
 		}
-		if len(report.StandbyProbes) != 4 {
-			t.Fatalf("expected 4 standby probes, got %+v", report.StandbyProbes)
+		if len(report.StandbyProbes) != 5 {
+			t.Fatalf("expected 5 standby probes, got %+v", report.StandbyProbes)
 		}
 		reloadIdx, downIdx := -1, -1
 		for i, c := range runner.calls {
