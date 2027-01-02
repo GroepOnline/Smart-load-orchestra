@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/redistest/cachemirror"
 )
 
 func mirrorControlPoolIndexBackfillEntry(f *Server, keys, args []string) (any, *ReplyError) {
@@ -300,13 +301,12 @@ func tenantMemberMatches(f *Server, key, id, tenantID string) bool {
 }
 
 func mirrorControlAttemptCreateLifecycle(f *Server, keys, args []string) (any, *ReplyError) {
-	if len(keys) != 5 || len(args) != 4 {
+	if len(keys) != 6 || len(args) != 4 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	id, isActive := args[1], args[3]
 	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || (isActive != "0" && isActive != "1") || keys[2] != base+":life:"+id ||
-		!validNonEmptyPrefix(keys[3], base+":idx:job:") || keys[4] != base+":idx:active" {
+	if !ok || (isActive != "0" && isActive != "1") || keys[2] != base+":life:"+id || !validNonEmptyPrefix(keys[3], base+":idx:job:") || keys[4] != base+":idx:active" || keys[5] != base+":rollup:cache_telemetry" {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	res, rerr := mirrorControlEntityCreateLifecycle(f, keys[:3], args[:3])
@@ -319,26 +319,26 @@ func mirrorControlAttemptCreateLifecycle(f *Server, keys, args []string) (any, *
 	if isActive == "1" {
 		f.ZSet(keys[4])[id] = 0
 	}
+	cachemirror.ApplyRollupDelta(f.Hash(keys[5]), "", args[2])
 	return res, nil
 }
 
 func mirrorControlAttemptSave(f *Server, keys, args []string) (any, *ReplyError) {
 	return mirrorAttemptSaveCommon(f, keys, args, 2, 4, mirrorControlEntitySave)
 }
-
 func mirrorControlAttemptSaveJournal(f *Server, keys, args []string) (any, *ReplyError) {
 	return mirrorAttemptSaveCommon(f, keys, args, 6, 8, mirrorControlEntitySaveJournal)
 }
-
 func mirrorAttemptSaveCommon(f *Server, keys, args []string, baseKeyCount, baseArgCount int, saveFn scriptImpl) (any, *ReplyError) {
-	if len(keys) != baseKeyCount+1 || len(args) != baseArgCount+1 {
+	if len(keys) != baseKeyCount+2 || len(args) != baseArgCount+1 {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	id, isActive := args[1], args[baseArgCount]
 	base, ok := poolShapeBase(keys[1], ":idx")
-	if !ok || (isActive != "0" && isActive != "1") || keys[baseKeyCount] != base+":idx:active" {
+	if !ok || (isActive != "0" && isActive != "1") || keys[baseKeyCount] != base+":idx:active" || keys[baseKeyCount+1] != base+":rollup:cache_telemetry" {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
+	prevPayload, _ := fakeGet(f, keys[0], "payload")
 	res, rerr := saveFn(f, keys[:baseKeyCount], args[:baseArgCount])
 	if rerr != nil {
 		return nil, rerr
@@ -348,27 +348,26 @@ func mirrorAttemptSaveCommon(f *Server, keys, args []string, baseKeyCount, baseA
 	} else {
 		delete(f.ZSets[keys[baseKeyCount]], id)
 	}
+	cachemirror.ApplyRollupDelta(f.Hash(keys[baseKeyCount+1]), prevPayload, args[3])
 	return res, nil
 }
-
 func mirrorControlAttemptRemove(f *Server, keys, args []string) (any, *ReplyError) {
 	return mirrorAttemptRemoveCommon(f, keys, args, 2, 2, mirrorControlEntityRemove)
 }
-
 func mirrorControlAttemptRemoveJournal(f *Server, keys, args []string) (any, *ReplyError) {
 	return mirrorAttemptRemoveCommon(f, keys, args, 6, 7, mirrorControlEntityRemoveJournal)
 }
-
 func mirrorAttemptRemoveCommon(f *Server, keys, args []string, baseKeyCount, baseArgCount int, removeFn scriptImpl) (any, *ReplyError) {
-	if len(keys) != baseKeyCount+2 || len(args) != baseArgCount {
+	if len(keys) != baseKeyCount+3 || len(args) != baseArgCount {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
 	id := args[0]
 	base, ok := poolShapeBase(keys[1], ":idx")
-	jobKey, activeKey := keys[baseKeyCount], keys[baseKeyCount+1]
-	if !ok || !validNonEmptyPrefix(jobKey, base+":idx:job:") || activeKey != base+":idx:active" {
+	jobKey, activeKey, rollupKey := keys[baseKeyCount], keys[baseKeyCount+1], keys[baseKeyCount+2]
+	if !ok || !validNonEmptyPrefix(jobKey, base+":idx:job:") || activeKey != base+":idx:active" || rollupKey != base+":rollup:cache_telemetry" {
 		return nil, ErrReply("ERR_BAD_INPUT")
 	}
+	prevPayload, _ := fakeGet(f, keys[0], "payload")
 	res, rerr := removeFn(f, keys[:baseKeyCount], args[:baseArgCount])
 	if rerr != nil {
 		return nil, rerr
@@ -377,9 +376,9 @@ func mirrorAttemptRemoveCommon(f *Server, keys, args []string, baseKeyCount, bas
 		delete(f.ZSets[jobKey], id)
 	}
 	delete(f.ZSets[activeKey], id)
+	cachemirror.ApplyRollupDelta(f.Hash(rollupKey), prevPayload, "")
 	return res, nil
 }
-
 func mirrorControlAttemptActiveIndexPrune(f *Server, keys, args []string) (any, *ReplyError) {
 	return pruneControlIndex(f, keys, args, 1, ":idx:active", attemptEntityIsActive)
 }
