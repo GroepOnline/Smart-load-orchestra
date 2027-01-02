@@ -11,20 +11,11 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/execcmd"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/ops"
-	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-type jobAttemptSummary struct {
-	ID                 string                        `json:"id"`
-	State              string                        `json:"state,omitempty"`
-	OutcomeClass       *string                       `json:"outcome_class,omitempty"`
-	SystemID           string                        `json:"system_id,omitempty"`
-	IsolationClass     string                        `json:"isolation_class,omitempty"`
-	MeasuredDurationMS *int64                        `json:"measured_duration_ms,omitempty"`
-	CacheTelemetry     *domain.AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
-	Outputs            map[string]string             `json:"outputs,omitempty"`
-}
+type jobAttemptsPage = execcmd.AttemptsPage
 
 func isJobSubcommand(arg string) bool {
 	switch arg {
@@ -101,11 +92,6 @@ func jobCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	return idGetCmd("job", "/v1/control/jobs/{id}")(ctx, args, stdin, stdout, stderr)
 }
 
-type jobAttemptsPage struct {
-	Items      []jobAttemptSummary `json:"items"`
-	NextCursor string              `json:"next_cursor,omitempty"`
-}
-
 func jobAttemptsPath(jobID, cursor string) string {
 	path := "/v1/telemetry/jobs/" + jobID + "/attempts"
 	if cursor != "" {
@@ -147,7 +133,7 @@ func jobAttemptsCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	if err != nil {
 		return err
 	}
-	return writeJobAttemptsTable(stdout, page)
+	return execcmd.WriteJobAttemptsTable(stdout, page)
 }
 
 func parseAttemptOrJobTarget(fs *pflag.FlagSet, jobFlag, commandName, argLabel string) (string, string, error) {

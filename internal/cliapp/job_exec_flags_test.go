@@ -9,14 +9,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/execcmd"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
 func TestParseServiceAndOutputInputFlags(t *testing.T) {
 	img := "redis@sha256:0000000000000000000000000000000000000000000000000000000000000001"
-	svc, err := parseServiceFlag("redis=" + img + ",port=6379,tcp_port=6379,cpu=250,memory=134217728")
+	svc, err := execcmd.ParseServiceFlag("redis=" + img + ",port=6379,tcp_port=6379,cpu=250,memory=134217728")
 	if err != nil {
-		t.Fatalf("parseServiceFlag shorthand: %v", err)
+		t.Fatalf("ParseServiceFlag shorthand: %v", err)
 	}
 	if svc.Name != "redis" || svc.Image != img || len(svc.Ports) != 1 || svc.Ports[0] != 6379 {
 		t.Fatalf("unexpected service: %+v", svc)
@@ -28,28 +29,28 @@ func TestParseServiceAndOutputInputFlags(t *testing.T) {
 		t.Fatalf("unexpected resources: %+v", svc.Resources)
 	}
 
-	jsonSvc, err := parseServiceFlag(`{"name":"pg","image":"` + img + `","ports":[5432]}`)
+	jsonSvc, err := execcmd.ParseServiceFlag(`{"name":"pg","image":"` + img + `","ports":[5432]}`)
 	if err != nil || jsonSvc.Name != "pg" || len(jsonSvc.Ports) != 1 || jsonSvc.Ports[0] != 5432 {
-		t.Fatalf("parseServiceFlag JSON = (%+v, %v)", jsonSvc, err)
+		t.Fatalf("ParseServiceFlag JSON = (%+v, %v)", jsonSvc, err)
 	}
 
 	for _, bad := range []string{"", "noequals", "a=", "=img", "a=img,unknown=1", "a=img,port=99999", "a=img,cpu=-1", `{"name":"only"}`} {
-		if _, err := parseServiceFlag(bad); err == nil {
-			t.Fatalf("parseServiceFlag(%q) succeeded, want error", bad)
+		if _, err := execcmd.ParseServiceFlag(bad); err == nil {
+			t.Fatalf("ParseServiceFlag(%q) succeeded, want error", bad)
 		}
 	}
 
 	upJob := "job_01J00000000000000000000001"
-	binding, err := parseOutputInputFlag(upJob + ":sha=BUILD_SHA@build:required")
+	binding, err := execcmd.ParseOutputInputFlag(upJob + ":sha=BUILD_SHA@build:required")
 	if err != nil {
-		t.Fatalf("parseOutputInputFlag: %v", err)
+		t.Fatalf("ParseOutputInputFlag: %v", err)
 	}
-	if binding.jobID != upJob || binding.input.Key != "sha" || binding.input.Env != "BUILD_SHA" || binding.input.NeedsJobID != "build" || !binding.input.Required {
+	if binding.JobID != upJob || binding.Input.Key != "sha" || binding.Input.Env != "BUILD_SHA" || binding.Input.NeedsJobID != "build" || !binding.Input.Required {
 		t.Fatalf("unexpected binding: %+v", binding)
 	}
 	for _, bad := range []string{"", "bad-id:key", upJob + ":", upJob + ":k=:required", upJob + ":k@:required", upJob + ":k:bogus"} {
-		if _, err := parseOutputInputFlag(bad); err == nil {
-			t.Fatalf("parseOutputInputFlag(%q) succeeded, want error", bad)
+		if _, err := execcmd.ParseOutputInputFlag(bad); err == nil {
+			t.Fatalf("ParseOutputInputFlag(%q) succeeded, want error", bad)
 		}
 	}
 }

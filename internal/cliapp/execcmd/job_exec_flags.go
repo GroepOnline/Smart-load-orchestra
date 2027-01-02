@@ -1,4 +1,4 @@
-package cliapp
+package execcmd
 
 import (
 	"encoding/json"
@@ -12,9 +12,28 @@ import (
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
-type outputInputBinding struct {
-	jobID string
-	input domain.OutputInput
+// AttemptSummary captures one attempt entry returned by the telemetry job attempts endpoint.
+type AttemptSummary struct {
+	ID                 string                        `json:"id"`
+	State              string                        `json:"state,omitempty"`
+	OutcomeClass       *string                       `json:"outcome_class,omitempty"`
+	SystemID           string                        `json:"system_id,omitempty"`
+	IsolationClass     string                        `json:"isolation_class,omitempty"`
+	MeasuredDurationMS *int64                        `json:"measured_duration_ms,omitempty"`
+	CacheTelemetry     *domain.AttemptCacheTelemetry `json:"cache_telemetry,omitempty"`
+	Outputs            map[string]string             `json:"outputs,omitempty"`
+}
+
+// AttemptsPage represents a paginated response of job attempts.
+type AttemptsPage struct {
+	Items      []AttemptSummary `json:"items"`
+	NextCursor string           `json:"next_cursor,omitempty"`
+}
+
+// OutputInputBinding associates an upstream job ID with one parsed output input mapping.
+type OutputInputBinding struct {
+	JobID string
+	Input domain.OutputInput
 }
 
 func parseServiceRefFlag(raw string) (string, error) {
@@ -28,7 +47,8 @@ func parseServiceRefFlag(raw string) (string, error) {
 	return name, nil
 }
 
-func parseServiceFlag(raw string) (domain.ServiceContainer, error) {
+// ParseServiceFlag parses an inline sidecar specification in shorthand or JSON form.
+func ParseServiceFlag(raw string) (domain.ServiceContainer, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return domain.ServiceContainer{}, fmt.Errorf("invalid --service %q: empty value", raw)
@@ -88,26 +108,30 @@ func applyServiceOption(svc *domain.ServiceContainer, opt, raw string) error {
 			svc.Readiness = &domain.ServiceReadinessCheck{}
 		}
 		svc.Readiness.TCPPort = p
-	case "cpu":
-		n, err := strconv.ParseInt(val, 10, 64)
-		if err != nil || n <= 0 {
-			return fmt.Errorf("invalid --service %q cpu %q: want positive integer millis", raw, val)
-		}
-		if svc.Resources == nil {
-			svc.Resources = &domain.ServiceResources{}
-		}
-		svc.Resources.CPUMillis = n
-	case "memory":
-		n, err := strconv.ParseInt(val, 10, 64)
-		if err != nil || n <= 0 {
-			return fmt.Errorf("invalid --service %q memory %q: want positive integer bytes", raw, val)
-		}
-		if svc.Resources == nil {
-			svc.Resources = &domain.ServiceResources{}
-		}
-		svc.Resources.MemoryBytes = n
+	case "cpu", "memory":
+		return applyServiceResourceOption(svc, key, val, raw)
 	default:
 		return fmt.Errorf("invalid --service %q: unknown option %q (want port, tcp_port, cpu, or memory)", raw, key)
+	}
+	return nil
+}
+
+func applyServiceResourceOption(svc *domain.ServiceContainer, key, val, raw string) error {
+	n, err := strconv.ParseInt(val, 10, 64)
+	if err != nil || n <= 0 {
+		unit := "millis"
+		if key == "memory" {
+			unit = "bytes"
+		}
+		return fmt.Errorf("invalid --service %q %s %q: want positive integer %s", raw, key, val, unit)
+	}
+	if svc.Resources == nil {
+		svc.Resources = &domain.ServiceResources{}
+	}
+	if key == "cpu" {
+		svc.Resources.CPUMillis = n
+	} else {
+		svc.Resources.MemoryBytes = n
 	}
 	return nil
 }
@@ -120,19 +144,19 @@ func parsePort32(raw string) (int32, error) {
 	return int32(n), nil
 }
 
-// parseOutputInputFlag parses <job_id>:<key>[=<env>][@<needs_job_id>][:required].
-func parseOutputInputFlag(raw string) (outputInputBinding, error) {
+// ParseOutputInputFlag parses <job_id>:<key>[=<env>][@<needs_job_id>][:required].
+func ParseOutputInputFlag(raw string) (OutputInputBinding, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return outputInputBinding{}, fmt.Errorf("invalid --output-input %q: empty value", raw)
+		return OutputInputBinding{}, fmt.Errorf("invalid --output-input %q: empty value", raw)
 	}
 	jobID, rest, ok := strings.Cut(trimmed, ":")
 	if !ok || strings.TrimSpace(rest) == "" {
-		return outputInputBinding{}, fmt.Errorf("invalid --output-input %q: want <job_id>:<key>[=<env>][@<needs_job_id>][:required]", raw)
+		return OutputInputBinding{}, fmt.Errorf("invalid --output-input %q: want <job_id>:<key>[=<env>][@<needs_job_id>][:required]", raw)
 	}
 	jobID = strings.TrimSpace(jobID)
 	if err := domain.ValidateEntityID(domain.KindJob, jobID); err != nil {
-		return outputInputBinding{}, fmt.Errorf("invalid --output-input %q: %w", raw, err)
+		return OutputInputBinding{}, fmt.Errorf("invalid --output-input %q: %w", raw, err)
 	}
 	required := false
 	spec := rest
@@ -144,7 +168,7 @@ func parseOutputInputFlag(raw string) (outputInputBinding, error) {
 		case "optional", "false":
 			required = false
 		default:
-			return outputInputBinding{}, fmt.Errorf("invalid --output-input %q: unknown modifier %q (want required, optional, true, or false)", raw, mod)
+			return OutputInputBinding{}, fmt.Errorf("invalid --output-input %q: unknown modifier %q (want required, optional, true, or false)", raw, mod)
 		}
 	}
 	needsJobID := ""
@@ -152,21 +176,21 @@ func parseOutputInputFlag(raw string) (outputInputBinding, error) {
 		spec = beforeAt
 		needsJobID = strings.TrimSpace(afterAt)
 		if needsJobID == "" {
-			return outputInputBinding{}, fmt.Errorf("invalid --output-input %q: empty needs_job_id after '@'", raw)
+			return OutputInputBinding{}, fmt.Errorf("invalid --output-input %q: empty needs_job_id after '@'", raw)
 		}
 	}
 	key, envName, hasEq := strings.Cut(spec, "=")
 	key = strings.TrimSpace(key)
 	envName = strings.TrimSpace(envName)
 	if key == "" {
-		return outputInputBinding{}, fmt.Errorf("invalid --output-input %q: empty output key", raw)
+		return OutputInputBinding{}, fmt.Errorf("invalid --output-input %q: empty output key", raw)
 	}
 	if hasEq && envName == "" {
-		return outputInputBinding{}, fmt.Errorf("invalid --output-input %q: empty env name after '='", raw)
+		return OutputInputBinding{}, fmt.Errorf("invalid --output-input %q: empty env name after '='", raw)
 	}
-	return outputInputBinding{
-		jobID: jobID,
-		input: domain.OutputInput{
+	return OutputInputBinding{
+		JobID: jobID,
+		Input: domain.OutputInput{
 			Key:        key,
 			Env:        envName,
 			NeedsJobID: needsJobID,
@@ -175,8 +199,13 @@ func parseOutputInputFlag(raw string) (outputInputBinding, error) {
 	}, nil
 }
 
-func mergeJobExecFlags(doc map[string]any, dependsOn, serviceRefs, services, outputInputs []string) error {
-	if err := mergeDocDependsAndOutputs(doc, dependsOn, outputInputs); err != nil {
+// MergeJobExecFlags merges --depends-on, --service-ref, --service, and --output-input into a job payload map.
+func MergeJobExecFlags(
+	doc map[string]any,
+	mergeDeps func([]domain.JobDependency, []string) ([]domain.JobDependency, error),
+	dependsOn, serviceRefs, services, outputInputs []string,
+) error {
+	if err := mergeDocDependsAndOutputs(doc, mergeDeps, dependsOn, outputInputs); err != nil {
 		return err
 	}
 	if err := mergeDocServiceRefs(doc, serviceRefs); err != nil {
@@ -185,7 +214,11 @@ func mergeJobExecFlags(doc map[string]any, dependsOn, serviceRefs, services, out
 	return mergeDocServices(doc, services)
 }
 
-func mergeDocDependsAndOutputs(doc map[string]any, dependsOn, outputInputs []string) error {
+func mergeDocDependsAndOutputs(
+	doc map[string]any,
+	mergeDeps func([]domain.JobDependency, []string) ([]domain.JobDependency, error),
+	dependsOn, outputInputs []string,
+) error {
 	var existingDeps []domain.JobDependency
 	if rawDeps, ok := doc["depends_on"]; ok && rawDeps != nil {
 		encoded, err := json.Marshal(rawDeps)
@@ -199,7 +232,7 @@ func mergeDocDependsAndOutputs(doc map[string]any, dependsOn, outputInputs []str
 	if len(existingDeps) == 0 && len(dependsOn) == 0 && len(outputInputs) == 0 {
 		return nil
 	}
-	merged, err := mergeDependsOnFlags(existingDeps, dependsOn)
+	merged, err := mergeDeps(existingDeps, dependsOn)
 	if err != nil {
 		return err
 	}
@@ -208,20 +241,20 @@ func mergeDocDependsAndOutputs(doc map[string]any, dependsOn, outputInputs []str
 		idxByJob[dep.JobID] = i
 	}
 	for _, raw := range outputInputs {
-		binding, err := parseOutputInputFlag(raw)
+		binding, err := ParseOutputInputFlag(raw)
 		if err != nil {
 			return err
 		}
-		idx, ok := idxByJob[binding.jobID]
+		idx, ok := idxByJob[binding.JobID]
 		if !ok {
 			if len(merged) >= domain.MaxJobDependencies {
 				return fmt.Errorf("too many dependencies (%d, max %d)", len(merged)+1, domain.MaxJobDependencies)
 			}
 			idx = len(merged)
-			merged = append(merged, domain.JobDependency{JobID: binding.jobID})
-			idxByJob[binding.jobID] = idx
+			merged = append(merged, domain.JobDependency{JobID: binding.JobID})
+			idxByJob[binding.JobID] = idx
 		}
-		merged[idx].OutputInputs = append(merged[idx].OutputInputs, binding.input)
+		merged[idx].OutputInputs = append(merged[idx].OutputInputs, binding.Input)
 	}
 	doc["depends_on"] = merged
 	return nil
@@ -241,11 +274,10 @@ func mergeDocServiceRefs(doc map[string]any, rawFlags []string) error {
 			return fmt.Errorf("decode existing service_refs: %w", err)
 		}
 	}
-	seen := make(map[string]struct{}, len(existing)+len(rawFlags))
-	out := make([]string, 0, len(existing)+len(rawFlags))
+	seen := make(map[string]struct{}, len(existing))
+	out := append([]string(nil), existing...)
 	for _, ref := range existing {
 		seen[ref] = struct{}{}
-		out = append(out, ref)
 	}
 	for _, raw := range rawFlags {
 		ref, err := parseServiceRefFlag(raw)
@@ -276,14 +308,13 @@ func mergeDocServices(doc map[string]any, rawFlags []string) error {
 			return fmt.Errorf("decode existing services: %w", err)
 		}
 	}
-	seen := make(map[string]struct{}, len(existing)+len(rawFlags))
-	out := make([]domain.ServiceContainer, 0, len(existing)+len(rawFlags))
+	seen := make(map[string]struct{}, len(existing))
+	out := append([]domain.ServiceContainer(nil), existing...)
 	for _, svc := range existing {
 		seen[svc.Name] = struct{}{}
-		out = append(out, svc)
 	}
 	for _, raw := range rawFlags {
-		svc, err := parseServiceFlag(raw)
+		svc, err := ParseServiceFlag(raw)
 		if err != nil {
 			return err
 		}
@@ -297,7 +328,8 @@ func mergeDocServices(doc map[string]any, rawFlags []string) error {
 	return nil
 }
 
-func writeJobAttemptsTable(w io.Writer, page jobAttemptsPage) error {
+// WriteJobAttemptsTable renders a human-readable table of job attempts, cache telemetry, and outputs.
+func WriteJobAttemptsTable(w io.Writer, page AttemptsPage) error {
 	if len(page.Items) == 0 {
 		_, err := fmt.Fprintln(w, "(no attempts)")
 		return err

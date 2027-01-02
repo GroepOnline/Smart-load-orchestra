@@ -13,6 +13,7 @@ import (
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/jobgraph"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cli/onboard"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/execcmd"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -324,7 +325,7 @@ func buildJobCreatePayload(fs *pflag.FlagSet, stdin io.Reader, filePath string, 
 	if err != nil {
 		return nil, "", false, err
 	}
-	if err := mergeJobExecFlags(doc, f.dependsOn, f.serviceRefs, f.services, f.outputInputs); err != nil {
+	if err := execcmd.MergeJobExecFlags(doc, mergeDependsOnFlags, f.dependsOn, f.serviceRefs, f.services, f.outputInputs); err != nil {
 		return nil, "", false, err
 	}
 	encoded, err := json.Marshal(doc)
@@ -404,7 +405,7 @@ func jobTemplateCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 		if err := json.Unmarshal(rendered, &doc); err != nil {
 			return fmt.Errorf("decode job template: %w", err)
 		}
-		if err := mergeJobExecFlags(doc, *dependsOn, *serviceRefs, *services, *outputInputs); err != nil {
+		if err := execcmd.MergeJobExecFlags(doc, mergeDependsOnFlags, *dependsOn, *serviceRefs, *services, *outputInputs); err != nil {
 			return err
 		}
 		encoded, err := json.MarshalIndent(doc, "", "  ")

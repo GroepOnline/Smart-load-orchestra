@@ -18,6 +18,7 @@ import (
 	clionboard "github.com/GroepOnline/Smart-load-orchestra/internal/cli/onboard"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/authcmd"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/clibase"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/execcmd"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/offline"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/ops"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/mcpadapter"
@@ -57,8 +58,8 @@ var commands = map[string]commandFunc{
 	"health":              fixedGetCmd("/healthz"),
 	"ready":               fixedGetCmd("/readyz"),
 	"job":                 jobCmd,
-	"profile":             profileCmd,
-	"cache-store":         cacheStoreCmd,
+	"profile":             execcmd.ProfileCommand(),
+	"cache-store":         execcmd.CacheStoreCommand(),
 	"schedule":            scheduleCmd,
 	"event-trigger":       eventTriggerCmd,
 	"attempt":             telemetryIDGetCmd("attempt", "/v1/telemetry/attempts/{id}"),

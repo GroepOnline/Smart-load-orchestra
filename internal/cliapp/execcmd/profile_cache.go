@@ -1,4 +1,6 @@
-package cliapp
+// Package execcmd implements chef-cli execution profile, cache-store,
+// sidecar/output-input flag parsing, and attempt table formatting helpers.
+package execcmd
 
 import (
 	"context"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/GroepOnline/Smart-load-orchestra/internal/cliapp/clibase"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
 )
 
@@ -27,6 +30,12 @@ type cacheStoreListPage struct {
 	Items      []domain.CacheStore `json:"items"`
 	NextCursor string              `json:"next_cursor,omitempty"`
 }
+
+// ProfileCommand returns the command handler for `chef-cli profile`.
+func ProfileCommand() clibase.CommandFunc { return profileCmd }
+
+// CacheStoreCommand returns the command handler for `chef-cli cache-store`.
+func CacheStoreCommand() clibase.CommandFunc { return cacheStoreCmd }
 
 func isProfileOrCacheSubcommand(arg string) bool {
 	return arg == "list" || arg == "get"
@@ -57,13 +66,13 @@ func profileCmd(ctx context.Context, args []string, _ io.Reader, stdout, stderr 
 		profileUsage(stderr)
 		return fmt.Errorf("profile requires a subcommand (list, get) or profile id")
 	}
-	if action, remaining, ok := extractCommandAction(args, profileOrCacheFlagTakesValue, isProfileOrCacheSubcommand); ok {
+	if action, remaining, ok := clibase.ExtractCommandAction(args, profileOrCacheFlagTakesValue, isProfileOrCacheSubcommand); ok {
 		if action == "list" {
 			return profileListCmd(ctx, remaining, stdout, stderr)
 		}
 		return profileGetCmd(ctx, remaining, stdout, stderr)
 	}
-	if hasCommandHelpArg(args, profileOrCacheFlagTakesValue) {
+	if clibase.HasCommandHelpArg(args, profileOrCacheFlagTakesValue) {
 		profileUsage(stdout)
 		return nil
 	}
@@ -75,13 +84,13 @@ func cacheStoreCmd(ctx context.Context, args []string, _ io.Reader, stdout, stde
 		cacheStoreUsage(stderr)
 		return fmt.Errorf("cache-store requires a subcommand (list, get) or cache store id")
 	}
-	if action, remaining, ok := extractCommandAction(args, profileOrCacheFlagTakesValue, isProfileOrCacheSubcommand); ok {
+	if action, remaining, ok := clibase.ExtractCommandAction(args, profileOrCacheFlagTakesValue, isProfileOrCacheSubcommand); ok {
 		if action == "list" {
 			return cacheStoreListCmd(ctx, remaining, stdout, stderr)
 		}
 		return cacheStoreGetCmd(ctx, remaining, stdout, stderr)
 	}
-	if hasCommandHelpArg(args, profileOrCacheFlagTakesValue) {
+	if clibase.HasCommandHelpArg(args, profileOrCacheFlagTakesValue) {
 		cacheStoreUsage(stdout)
 		return nil
 	}
@@ -91,19 +100,19 @@ func cacheStoreCmd(ctx context.Context, args []string, _ io.Reader, stdout, stde
 func parseControlListFlags(name string, args []string, stderr io.Writer) (string, string, bool, error) {
 	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+clibase.EnvControlEndpoint+")")
 	cursor := fs.String("cursor", "", "exclusive cursor from the previous page")
 	asJSON := fs.Bool("json", false, "emit raw JSON response")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
-			return "", "", false, errHelpShown
+			return "", "", false, clibase.ErrHelpShown
 		}
 		return "", "", false, err
 	}
 	if fs.NArg() != 0 {
 		return "", "", false, fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
-	ep, err := resolveEndpoint(*endpoint)
+	ep, err := clibase.ResolveEndpoint(*endpoint)
 	if err != nil {
 		return "", "", false, err
 	}
@@ -113,22 +122,22 @@ func parseControlListFlags(name string, args []string, stderr io.Writer) (string
 func parseControlGetFlags(name, idLabel string, args []string, stderr io.Writer) (string, string, bool, error) {
 	fs := pflag.NewFlagSet(name, pflag.ContinueOnError)
 	fs.SetOutput(stderr)
-	endpoint := fs.String("endpoint", "", "control plane base URL (env "+envControlEndpoint+")")
+	endpoint := fs.String("endpoint", "", "control plane base URL (env "+clibase.EnvControlEndpoint+")")
 	asJSON := fs.Bool("json", false, "emit raw JSON response")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
-			return "", "", false, errHelpShown
+			return "", "", false, clibase.ErrHelpShown
 		}
 		return "", "", false, err
 	}
 	if fs.NArg() != 1 {
 		return "", "", false, fmt.Errorf("%s requires exactly one %s", name, idLabel)
 	}
-	id, err := resourceID(fs.Arg(0), idLabel)
+	id, err := clibase.ResourceID(fs.Arg(0), idLabel)
 	if err != nil {
 		return "", "", false, err
 	}
-	ep, err := resolveEndpoint(*endpoint)
+	ep, err := clibase.ResolveEndpoint(*endpoint)
 	if err != nil {
 		return "", "", false, err
 	}
@@ -146,19 +155,19 @@ func buildCursorPath(basePath, cursor string) string {
 
 func profileListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	ep, cursor, asJSON, err := parseControlListFlags("profile list", args, stderr)
-	if errors.Is(err, errHelpShown) {
+	if errors.Is(err, clibase.ErrHelpShown) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	path := buildCursorPath("/v1/control/profiles", cursor)
-	body, err := apiDoRead(ctx, http.MethodGet, ep+path, path, nil, nil, false)
+	body, err := clibase.APIDoRead(ctx, http.MethodGet, ep+path, path, nil, nil, false)
 	if err != nil {
 		return err
 	}
 	if asJSON {
-		return writeBody(stdout, body)
+		return clibase.WriteBody(stdout, body)
 	}
 	var page profileListPage
 	if err := json.Unmarshal(body, &page); err != nil {
@@ -169,19 +178,19 @@ func profileListCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 
 func profileGetCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	ep, id, asJSON, err := parseControlGetFlags("profile get", "profile id", args, stderr)
-	if errors.Is(err, errHelpShown) {
+	if errors.Is(err, clibase.ErrHelpShown) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	path := "/v1/control/profiles/" + id
-	body, err := apiDoRead(ctx, http.MethodGet, ep+path, path, nil, nil, false)
+	body, err := clibase.APIDoRead(ctx, http.MethodGet, ep+path, path, nil, nil, false)
 	if err != nil {
 		return err
 	}
 	if asJSON {
-		return writeBody(stdout, body)
+		return clibase.WriteBody(stdout, body)
 	}
 	var profile domain.ExecutionProfile
 	if err := json.Unmarshal(body, &profile); err != nil {
@@ -192,19 +201,19 @@ func profileGetCmd(ctx context.Context, args []string, stdout, stderr io.Writer)
 
 func cacheStoreListCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	ep, cursor, asJSON, err := parseControlListFlags("cache-store list", args, stderr)
-	if errors.Is(err, errHelpShown) {
+	if errors.Is(err, clibase.ErrHelpShown) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	path := buildCursorPath("/v1/control/cache-stores", cursor)
-	body, err := apiDoRead(ctx, http.MethodGet, ep+path, path, nil, nil, false)
+	body, err := clibase.APIDoRead(ctx, http.MethodGet, ep+path, path, nil, nil, false)
 	if err != nil {
 		return err
 	}
 	if asJSON {
-		return writeBody(stdout, body)
+		return clibase.WriteBody(stdout, body)
 	}
 	var page cacheStoreListPage
 	if err := json.Unmarshal(body, &page); err != nil {
@@ -215,19 +224,19 @@ func cacheStoreListCmd(ctx context.Context, args []string, stdout, stderr io.Wri
 
 func cacheStoreGetCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	ep, id, asJSON, err := parseControlGetFlags("cache-store get", "cache store id", args, stderr)
-	if errors.Is(err, errHelpShown) {
+	if errors.Is(err, clibase.ErrHelpShown) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
 	path := "/v1/control/cache-stores/" + id
-	body, err := apiDoRead(ctx, http.MethodGet, ep+path, path, nil, nil, false)
+	body, err := clibase.APIDoRead(ctx, http.MethodGet, ep+path, path, nil, nil, false)
 	if err != nil {
 		return err
 	}
 	if asJSON {
-		return writeBody(stdout, body)
+		return clibase.WriteBody(stdout, body)
 	}
 	var store domain.CacheStore
 	if err := json.Unmarshal(body, &store); err != nil {
