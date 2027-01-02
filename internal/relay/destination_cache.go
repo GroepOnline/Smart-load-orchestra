@@ -51,9 +51,17 @@ func newDestinationCache(ttl, refreshTimeout time.Duration, load func(context.Co
 }
 
 func (c *destinationCache) Get(ctx context.Context) ([]domain.WebhookDestination, error) {
+	entries, err := c.getReadOnly(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return cloneDestinations(entries), nil
+}
+
+func (c *destinationCache) getReadOnly(ctx context.Context) ([]domain.WebhookDestination, error) {
 	c.mu.Lock()
 	if c.valid && c.now().Before(c.expiresAt) {
-		entries := cloneDestinations(c.entries)
+		entries := c.entries
 		c.mu.Unlock()
 		return entries, nil
 	}
@@ -81,7 +89,7 @@ func (c *destinationCache) Get(ctx context.Context) ([]domain.WebhookDestination
 		if call.err != nil {
 			return nil, call.err
 		}
-		return cloneDestinations(call.entries), nil
+		return call.entries, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
