@@ -2,14 +2,13 @@ package sigstoreverify
 
 import (
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/asn1"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/bundle"
@@ -17,7 +16,13 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/verify"
 )
 
-const inTotoPayloadType = "application/vnd.in-toto+json"
+const (
+	inTotoPayloadType      = "application/vnd.in-toto+json"
+	sha256DigestPrefix     = "sha256:"
+	sha256DigestHexLen     = 64
+	sha256DigestFullLen    = len(sha256DigestPrefix) + sha256DigestHexLen
+	maxCertIdentityEntries = 256
+)
 
 var (
 	// OIDFulcioIssuerV1 is the Fulcio v1 OIDC issuer extension OID.
@@ -38,7 +43,33 @@ var (
 	OIDFulcioSourceRepoRefV2 = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 14}
 	// OIDFulcioRunInvocationURIV2 is the Fulcio v2 run invocation URI OID.
 	OIDFulcioRunInvocationURIV2 = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 57264, 1, 21}
+
+	verifierOptsTlogOnly = []verify.VerifierOption{
+		verify.WithObserverTimestamps(1),
+		verify.WithoutStatementPredicate(),
+		verify.WithTransparencyLog(1),
+	}
+	verifierOptsTSAOnly = []verify.VerifierOption{
+		verify.WithObserverTimestamps(1),
+		verify.WithoutStatementPredicate(),
+		verify.WithSignedTimestamps(1),
+	}
+	verifierOptsTlogAndTSA = []verify.VerifierOption{
+		verify.WithObserverTimestamps(1),
+		verify.WithoutStatementPredicate(),
+		verify.WithTransparencyLog(1),
+		verify.WithSignedTimestamps(1),
+	}
+
+	certIdentityCacheMu sync.RWMutex
+	certIdentityCache   = make(map[certIdentityKey]verify.CertificateIdentity, 16)
 )
+
+type certIdentityKey struct {
+	issuer         string
+	signerWorkflow string
+	sourceRef      string
+}
 
 // BundleOptions configures offline Sigstore bundle verification.
 type BundleOptions struct {
@@ -63,10 +94,11 @@ type VerifiedBundle struct {
 // IsValidSHA256Digest reports whether digest has the canonical lowercase
 // "sha256:<64-hex>" form.
 func IsValidSHA256Digest(digest string) bool {
-	if !strings.HasPrefix(digest, "sha256:") || len(digest) != len("sha256:")+64 {
+	if len(digest) != sha256DigestFullLen || !strings.HasPrefix(digest, sha256DigestPrefix) {
 		return false
 	}
-	for _, c := range digest[len("sha256:"):] {
+	for i := len(sha256DigestPrefix); i < sha256DigestFullLen; i++ {
+		c := digest[i]
 		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
@@ -91,7 +123,8 @@ func VerifyOfflineBundle(rawBundle json.RawMessage, opts BundleOptions) (Verifie
 	if err := b.UnmarshalJSON(rawBundle); err != nil {
 		return VerifiedBundle{}, fmt.Errorf("parse Sigstore bundle: %w", err)
 	}
-	verContent, err := b.VerificationContent()
+	entity := &cachedSignedEntity{b: &b}
+	verContent, err := entity.VerificationContent()
 	if err != nil {
 		return VerifiedBundle{}, fmt.Errorf("extract bundle verification content: %w", err)
 	}
@@ -99,19 +132,15 @@ func VerifyOfflineBundle(rawBundle json.RawMessage, opts BundleOptions) (Verifie
 	if leaf == nil {
 		return VerifiedBundle{}, errors.New("bundle missing signing certificate")
 	}
-	verifierOpts, err := buildVerifierOptions(&b)
+	verifier, err := resolveVerifier(entity, opts.TrustedMaterial)
 	if err != nil {
 		return VerifiedBundle{}, err
-	}
-	verifier, err := verify.NewVerifier(opts.TrustedMaterial, verifierOpts...)
-	if err != nil {
-		return VerifiedBundle{}, fmt.Errorf("create Sigstore verifier: %w", err)
 	}
 	policy, err := buildVerificationPolicy(opts)
 	if err != nil {
 		return VerifiedBundle{}, err
 	}
-	res, err := verifier.Verify(&b, policy)
+	res, err := verifier.Verify(entity, policy)
 	if err != nil {
 		return VerifiedBundle{}, fmt.Errorf("sigstore offline verification failed: %w", err)
 	}
@@ -130,6 +159,45 @@ func VerifyOfflineBundle(rawBundle json.RawMessage, opts BundleOptions) (Verifie
 	}, nil
 }
 
+func resolveVerifier(entity *cachedSignedEntity, tm root.TrustedMaterial) (*verify.Verifier, error) {
+	if indexed, ok := tm.(*indexedTrustedMaterial); ok {
+		tlogEntries, err := entity.TlogEntries()
+		if err != nil {
+			return nil, fmt.Errorf("extract bundle transparency log entries: %w", err)
+		}
+		timestamps, err := entity.Timestamps()
+		if err != nil {
+			return nil, fmt.Errorf("extract bundle RFC 3161 timestamps: %w", err)
+		}
+		hasTlog := len(tlogEntries) > 0
+		hasTSA := len(timestamps) > 0
+		if !hasTlog && !hasTSA {
+			return nil, errors.New("bundle has neither transparency log entries nor RFC 3161 timestamps")
+		}
+		return indexed.verifierFor(hasTlog, hasTSA)
+	}
+	verifierOpts, err := buildVerifierOptions(entity)
+	if err != nil {
+		return nil, err
+	}
+	verifier, err := verify.NewVerifier(tm, verifierOpts...)
+	if err != nil {
+		return nil, fmt.Errorf("create Sigstore verifier: %w", err)
+	}
+	return verifier, nil
+}
+
+func verifierOptionsForFlags(hasTlog, hasTSA bool) []verify.VerifierOption {
+	switch {
+	case hasTlog && hasTSA:
+		return verifierOptsTlogAndTSA
+	case hasTlog:
+		return verifierOptsTlogOnly
+	default:
+		return verifierOptsTSAOnly
+	}
+}
+
 func earliestVerifiedTimestamp(res *verify.VerificationResult) time.Time {
 	if res == nil {
 		return time.Time{}
@@ -146,32 +214,27 @@ func earliestVerifiedTimestamp(res *verify.VerificationResult) time.Time {
 	return earliest
 }
 
-func buildVerifierOptions(b *bundle.Bundle) ([]verify.VerifierOption, error) {
-	if b == nil || b.Bundle == nil {
+func buildVerifierOptions(entity verify.SignedEntity) ([]verify.VerifierOption, error) {
+	if entity == nil {
 		return nil, errors.New("bundle is empty")
 	}
-	tlogEntries, err := b.TlogEntries()
+	if b, ok := entity.(*bundle.Bundle); ok && (b == nil || b.Bundle == nil) {
+		return nil, errors.New("bundle is empty")
+	}
+	tlogEntries, err := entity.TlogEntries()
 	if err != nil {
 		return nil, fmt.Errorf("extract bundle transparency log entries: %w", err)
 	}
-	timestamps, err := b.Timestamps()
+	timestamps, err := entity.Timestamps()
 	if err != nil {
 		return nil, fmt.Errorf("extract bundle RFC 3161 timestamps: %w", err)
 	}
-	if len(tlogEntries) == 0 && len(timestamps) == 0 {
+	hasTlog := len(tlogEntries) > 0
+	hasTSA := len(timestamps) > 0
+	if !hasTlog && !hasTSA {
 		return nil, errors.New("bundle has neither transparency log entries nor RFC 3161 timestamps")
 	}
-	opts := []verify.VerifierOption{
-		verify.WithObserverTimestamps(1),
-		verify.WithoutStatementPredicate(),
-	}
-	if len(tlogEntries) > 0 {
-		opts = append(opts, verify.WithTransparencyLog(1))
-	}
-	if len(timestamps) > 0 {
-		opts = append(opts, verify.WithSignedTimestamps(1))
-	}
-	return opts, nil
+	return verifierOptionsForFlags(hasTlog, hasTSA), nil
 }
 
 func buildVerificationPolicy(opts BundleOptions) (verify.PolicyBuilder, error) {
@@ -179,12 +242,7 @@ func buildVerificationPolicy(opts BundleOptions) (verify.PolicyBuilder, error) {
 	if err != nil {
 		return verify.PolicyBuilder{}, err
 	}
-	wantPrefix := "https://github.com/" + strings.TrimPrefix(opts.ExpectedSignerWorkflow, "/") + "@"
-	sanRegex := "(?i)^" + regexp.QuoteMeta(wantPrefix)
-	if opts.ExpectedSourceRef != "" {
-		sanRegex = "(?i)^" + regexp.QuoteMeta(wantPrefix+opts.ExpectedSourceRef) + "$"
-	}
-	certID, err := verify.NewShortCertificateIdentity(opts.ExpectedIssuer, "", "", sanRegex)
+	certID, err := cachedCertificateIdentity(opts.ExpectedIssuer, opts.ExpectedSignerWorkflow, opts.ExpectedSourceRef)
 	if err != nil {
 		return verify.PolicyBuilder{}, fmt.Errorf("build certificate identity policy: %w", err)
 	}
@@ -194,133 +252,79 @@ func buildVerificationPolicy(opts BundleOptions) (verify.PolicyBuilder, error) {
 	), nil
 }
 
+func cachedCertificateIdentity(expectedIssuer, expectedSignerWorkflow, expectedSourceRef string) (verify.CertificateIdentity, error) {
+	key := certIdentityKey{
+		issuer:         expectedIssuer,
+		signerWorkflow: expectedSignerWorkflow,
+		sourceRef:      expectedSourceRef,
+	}
+	certIdentityCacheMu.RLock()
+	if cached, ok := certIdentityCache[key]; ok {
+		certIdentityCacheMu.RUnlock()
+		return cached, nil
+	}
+	certIdentityCacheMu.RUnlock()
+
+	wantPrefix := githubHTTPSPrefix + strings.TrimPrefix(expectedSignerWorkflow, "/") + "@"
+	sanRegex := "(?i)^" + regexp.QuoteMeta(wantPrefix)
+	if expectedSourceRef != "" {
+		sanRegex = "(?i)^" + regexp.QuoteMeta(wantPrefix+expectedSourceRef) + "$"
+	}
+	certID, err := verify.NewShortCertificateIdentity(expectedIssuer, "", "", sanRegex)
+	if err != nil {
+		return verify.CertificateIdentity{}, err
+	}
+
+	certIdentityCacheMu.Lock()
+	if len(certIdentityCache) >= maxCertIdentityEntries {
+		clear(certIdentityCache)
+	}
+	certIdentityCache[key] = certID
+	certIdentityCacheMu.Unlock()
+	return certID, nil
+}
+
 func decodeSHA256DigestBytes(digest string) ([]byte, error) {
-	norm := strings.ToLower(strings.TrimSpace(digest))
-	if !IsValidSHA256Digest(norm) {
+	trimmed := strings.TrimSpace(digest)
+	if len(trimmed) != sha256DigestFullLen || !strings.EqualFold(trimmed[:len(sha256DigestPrefix)], sha256DigestPrefix) {
 		return nil, fmt.Errorf("invalid expected sha256 digest %q", digest)
 	}
-	return hex.DecodeString(strings.TrimPrefix(norm, "sha256:"))
+	out := make([]byte, 32)
+	hexPart := trimmed[len(sha256DigestPrefix):]
+	for i := range 32 {
+		hi, okHi := hexNibble(hexPart[i*2])
+		lo, okLo := hexNibble(hexPart[i*2+1])
+		if !okHi || !okLo {
+			return nil, fmt.Errorf("invalid expected sha256 digest %q", digest)
+		}
+		out[i] = (hi << 4) | lo
+	}
+	return out, nil
+}
+
+func hexNibble(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	default:
+		return 0, false
+	}
 }
 
 func extractVerifiedInTotoPayload(b *bundle.Bundle) ([]byte, error) {
 	if b == nil || b.Bundle == nil {
 		return nil, errors.New("bundle is empty")
 	}
-	env, err := b.Envelope()
-	if err != nil {
-		return nil, fmt.Errorf("extract bundle DSSE envelope: %w", err)
-	}
-	if env == nil || env.Envelope == nil {
+	dsseEnv := b.GetDsseEnvelope()
+	if dsseEnv == nil || dsseEnv.GetPayload() == nil {
 		return nil, errors.New("bundle missing DSSE envelope")
 	}
-	if env.PayloadType != inTotoPayloadType {
-		return nil, fmt.Errorf("unexpected DSSE payloadType %q", env.PayloadType)
+	if dsseEnv.GetPayloadType() != inTotoPayloadType {
+		return nil, fmt.Errorf("unexpected DSSE payloadType %q", dsseEnv.GetPayloadType())
 	}
-	payloadBytes, err := env.DecodeB64Payload()
-	if err != nil {
-		return nil, fmt.Errorf("decode verified DSSE payload: %w", err)
-	}
-	return payloadBytes, nil
-}
-
-func verifyFulcioIdentity(leaf *x509.Certificate, opts BundleOptions) error {
-	issuer := FindFulcioExtension(leaf.Extensions, OIDFulcioIssuerV2, OIDFulcioIssuerV1)
-	if issuer != opts.ExpectedIssuer {
-		return fmt.Errorf("unexpected OIDC issuer %q (want %q)", issuer, opts.ExpectedIssuer)
-	}
-	if !matchesExpectedRepo(leaf, opts.ExpectedRepo) {
-		return fmt.Errorf("certificate repository identity does not match %q", opts.ExpectedRepo)
-	}
-	if !matchesExpectedSignerWorkflow(leaf, opts.ExpectedSignerWorkflow, opts.ExpectedSourceRef) {
-		return fmt.Errorf("certificate signer workflow does not match %q", opts.ExpectedSignerWorkflow)
-	}
-	if opts.ExpectedSourceSHA != "" {
-		if err := verifyFulcioSourceSHA(leaf, opts.ExpectedSourceSHA); err != nil {
-			return err
-		}
-	}
-	if opts.ExpectedSourceRef != "" {
-		srcRef := strings.TrimSpace(FindFulcioExtension(leaf.Extensions, OIDFulcioSourceRepoRefV2))
-		if srcRef == "" {
-			return fmt.Errorf("certificate missing required Fulcio V2 source repository ref extension (want %q)", opts.ExpectedSourceRef)
-		}
-		if !strings.EqualFold(srcRef, opts.ExpectedSourceRef) {
-			return fmt.Errorf("certificate source repository ref %q does not match expected %q", srcRef, opts.ExpectedSourceRef)
-		}
-	}
-	return nil
-}
-
-func verifyFulcioSourceSHA(leaf *x509.Certificate, expectedSourceSHA string) error {
-	srcDigest := strings.TrimSpace(FindFulcioExtension(leaf.Extensions, OIDFulcioSourceRepoDigestV2))
-	if srcDigest == "" {
-		return fmt.Errorf("certificate missing required Fulcio V2 source repository digest extension (want %s)", expectedSourceSHA)
-	}
-	if !strings.EqualFold(srcDigest, expectedSourceSHA) {
-		return fmt.Errorf("certificate source repository digest %q does not match expected %s", srcDigest, expectedSourceSHA)
-	}
-	signerDigest := strings.TrimSpace(FindFulcioExtension(leaf.Extensions, OIDFulcioBuildSignerDigestV2))
-	if signerDigest == "" {
-		return fmt.Errorf("certificate missing required Fulcio V2 build signer digest extension (want %s)", expectedSourceSHA)
-	}
-	if !strings.EqualFold(signerDigest, expectedSourceSHA) {
-		return fmt.Errorf("certificate build signer digest %q does not match expected %s", signerDigest, expectedSourceSHA)
-	}
-	return nil
-}
-
-func matchesExpectedRepo(leaf *x509.Certificate, expectedRepo string) bool {
-	wantURI := strings.ToLower("https://github.com/" + expectedRepo)
-	if srcRepoURI := FindFulcioExtension(leaf.Extensions, OIDFulcioSourceRepoURIV2); srcRepoURI != "" {
-		return strings.EqualFold(strings.TrimRight(srcRepoURI, "/"), wantURI)
-	}
-	if wfRepo := FindFulcioExtension(leaf.Extensions, OIDFulcioWorkflowRepoV1); wfRepo != "" {
-		return strings.EqualFold(wfRepo, expectedRepo)
-	}
-	return false
-}
-
-func matchesExpectedSignerWorkflow(leaf *x509.Certificate, expectedSignerWorkflow, expectedSourceRef string) bool {
-	wantPrefix := strings.ToLower("https://github.com/" + strings.TrimPrefix(expectedSignerWorkflow, "/") + "@")
-	wantExact := ""
-	if expectedSourceRef != "" {
-		wantExact = wantPrefix + strings.ToLower(expectedSourceRef)
-	}
-	matchURI := func(uri string) bool {
-		low := strings.ToLower(uri)
-		if wantExact != "" {
-			return low == wantExact
-		}
-		return strings.HasPrefix(low, wantPrefix)
-	}
-	if signerURI := FindFulcioExtension(leaf.Extensions, OIDFulcioBuildSignerURIV2); signerURI != "" {
-		return matchURI(signerURI)
-	}
-	for _, u := range leaf.URIs {
-		if matchURI(u.String()) {
-			return true
-		}
-	}
-	return false
-}
-
-// FindFulcioExtension returns the first decoded string value matching any of
-// the supplied Fulcio X.509 extension OIDs.
-func FindFulcioExtension(exts []pkix.Extension, oids ...asn1.ObjectIdentifier) string {
-	for _, oid := range oids {
-		for _, ext := range exts {
-			if ext.Id.Equal(oid) {
-				return decodeFulcioExtensionString(ext.Value)
-			}
-		}
-	}
-	return ""
-}
-
-func decodeFulcioExtensionString(raw []byte) string {
-	var s string
-	if rest, err := asn1.Unmarshal(raw, &s); err == nil && len(rest) == 0 {
-		return s
-	}
-	return string(raw)
+	return dsseEnv.GetPayload(), nil
 }
