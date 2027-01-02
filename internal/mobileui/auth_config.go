@@ -74,13 +74,6 @@ func ScopesFromPolicy(policy authz.ScopePolicy) []string {
 	return out
 }
 
-// BuildContentSecurityPolicy returns the strict Content-Security-Policy header for /app/* responses.
-// When issuer is a valid HTTPS (or loopback HTTP) origin, only that origin is appended to
-// connect-src and form-action. Invalid or non-HTTPS remote issuers are ignored.
-func BuildContentSecurityPolicy(issuer string) string {
-	return BuildContentSecurityPolicyWithTelemetry(issuer, TelemetryConfig{})
-}
-
 func validateIssuerOrigin(raw string) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.ContainsAny(trimmed, " \t\r\n;,*") {
