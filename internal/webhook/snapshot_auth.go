@@ -77,12 +77,16 @@ func validateSnapshotHeaderName(field, name string, seen map[string]struct{}) er
 	return nil
 }
 
+var snapshotHeaderTokenTable = func() (t [256]bool) {
+	for _, b := range []byte("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~") {
+		t[b] = true
+	}
+	return t
+}()
+
 func isSnapshotHeaderToken(s string) bool {
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		isSymbol := strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0
-		if !isAlphaNum && !isSymbol {
+		if !snapshotHeaderTokenTable[s[i]] {
 			return false
 		}
 	}
