@@ -14,6 +14,7 @@ import {
 } from "@groeponline/orchestra-sdk";
 import {
   AUTH_CONFIG_PATH,
+  canMutateWorkerLeases,
   DEFAULT_AUTH_CONFIG,
   describeApiError,
   fetchMobileAuthConfig,
@@ -23,6 +24,7 @@ import {
   makeIdempotencyKey,
   needsOnboarding,
   parseIssuerHost,
+  parseOnboardingStatus,
   saveStoredToken,
 } from "./api-helpers";
 import { getMobileClientContext } from "./client-context";
@@ -42,12 +44,14 @@ import type {
 
 export {
   AUTH_CONFIG_PATH,
+  canMutateWorkerLeases,
   describeApiError,
   fetchMobileAuthConfig,
   isAuthError,
   isConflictError,
   loadStoredToken,
   needsOnboarding,
+  parseOnboardingStatus,
   saveStoredToken,
 };
 
@@ -89,6 +93,7 @@ export interface MobileApiClient {
     approvals: ApprovalRecord[];
     leases: ExclusiveLeaseRecord[];
     onboardingStatus: OnboardingStatus | null;
+    onboardingError: string | null;
   }>;
   pauseSystem(id: string, reason?: string): Promise<void>;
   resumeSystem(id: string): Promise<void>;
@@ -271,16 +276,28 @@ export function createMobileApiClient(
 
     async fetchClusterSnapshot() {
       const sdk = buildSdk();
-      const onboardingPromise = sdk
-        .getOnboardingStatus<OnboardingStatus>()
-        .then((res) => res.data)
+      const onboardingPromise: Promise<{ status: OnboardingStatus | null; error: string | null }> = sdk
+        .getOnboardingStatus<unknown>()
+        .then((res) => {
+          const parsed = parseOnboardingStatus(res.data);
+          return parsed
+            ? { status: parsed, error: null }
+            : { status: null, error: "Onboarding status payload was incomplete." };
+        })
         .catch((err: unknown) => {
-          if (err instanceof OrchestraClientError && (err.status === 403 || err.status === 404)) {
-            return null;
+          if (
+            (err instanceof OrchestraClientError &&
+              (err.status === 401 || err.code === "orchestra_credential_unavailable")) ||
+            (err instanceof Error && err.message.startsWith("oauth:"))
+          ) {
+            throw err;
           }
-          throw err;
+          if (err instanceof OrchestraClientError && (err.status === 403 || err.status === 404)) {
+            return { status: null, error: null };
+          }
+          return { status: null, error: describeApiError(err) };
         });
-      const [overviewRes, systemsRes, jobsRes, approvalsRes, leasesRes, onboardingStatus] = await Promise.all([
+      const [overviewRes, systemsRes, jobsRes, approvalsRes, leasesRes, onboarding] = await Promise.all([
         sdk.getOverview<TelemetryOverview>(),
         sdk.listSystems(),
         sdk.listJobs(),
@@ -294,7 +311,8 @@ export function createMobileApiClient(
         jobs: (jobsRes.data.items ?? []) as unknown as JobRecord[],
         approvals: (approvalsRes.data.items ?? []) as unknown as ApprovalRecord[],
         leases: (leasesRes.data.items ?? []) as unknown as ExclusiveLeaseRecord[],
-        onboardingStatus,
+        onboardingStatus: onboarding.status,
+        onboardingError: onboarding.error,
       };
     },
 

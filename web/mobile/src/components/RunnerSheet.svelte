@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { canMutateWorkerLeases } from "../lib/api";
   import {
     capitalize,
     findLeaseForRunner,
@@ -25,6 +26,7 @@
   let activeJobs = $derived(store.jobs.filter((j) => j.system_id === system.id && j.state === "running"));
   let usedSlots = $derived(runnerActiveSlots(system, activeJobs.length));
   let lease = $derived(findLeaseForRunner(system, store.leases));
+  let canMutateLease = $derived(canMutateWorkerLeases(store.authState));
   let leaseRem = $derived(lease ? formatRemaining(lease.expires_at) : null);
   let activeAttempt = $derived(activeJobs[0] ?? null);
   let cpuLabel = $derived(
@@ -137,7 +139,7 @@
       {/if}
     </div>
 
-    {#if lease}
+    {#if lease && canMutateLease}
       <button
         type="button"
         class="action-btn btn-primary-outline"
