@@ -38,7 +38,7 @@ func TestParseValidation(t *testing.T) {
 func TestContextAndRequestHelpers(t *testing.T) {
 	t.Parallel()
 
-	if !FromContext(context.TODO()).IsZero() || !FromRequest(nil).IsZero() {
+	if !FromContext(context.Background()).IsZero() || !FromRequest(nil).IsZero() {
 		t.Fatal("empty context/request should yield zero Context")
 	}
 	cc := Context{DisplayMode: "standalone", ViewportClass: "compact", ClientRelease: "0.1.0"}
