@@ -203,7 +203,7 @@ func TestDeployCLIAssembleManifestAndRenderEnv(t *testing.T) {
 		SchemaVersion:       deploy.RolloutReportSchemaVersion,
 		Kind:                deploy.RolloutReportKind,
 		Environment:         deploy.EnvProduction,
-		DispatchMode:        deploy.DispatchActive,
+		DispatchMode:        deploy.DispatchLive,
 		Repository:          manifest.Repository,
 		Tag:                 manifest.Tag,
 		Version:             manifest.Version,
@@ -215,6 +215,79 @@ func TestDeployCLIAssembleManifestAndRenderEnv(t *testing.T) {
 	stderr.Reset()
 	if rc := run([]string{"deploy", "verify-production", "--manifest", manifestPath, "--report", dryProdPath}, strings.NewReader(""), &stdout, &stderr); rc != 1 || !strings.Contains(stderr.String(), "dry-run") {
 		t.Fatalf("verify-production must reject dry-run report, got rc=%d stderr=%s", rc, stderr.String())
+	}
+
+	prodDefaultDir := filepath.Join(tmp, "prod-default")
+	stdout.Reset()
+	stderr.Reset()
+	rc = run([]string{
+		"deploy", "render-env",
+		"--repo-root", repoRoot(t),
+		"--manifest", manifestPath,
+		"--output-dir", prodDefaultDir,
+		"--env", "production",
+		"--redis-addr", "valkey.prod.internal:6379",
+		"--server-hash", strings.Repeat("a", 64),
+		"--relay-hash", strings.Repeat("b", 64),
+		"--health-hash", strings.Repeat("c", 64),
+	}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 0 {
+		t.Fatalf("deploy render-env --env production rc=%d, stderr=%s", rc, stderr.String())
+	}
+	prodEnvRaw, err := os.ReadFile(filepath.Join(prodDefaultDir, ".env"))
+	if err != nil {
+		t.Fatalf("read production .env: %v", err)
+	}
+	if !strings.Contains(string(prodEnvRaw), "ORCHESTRA_DISPATCH_MODE=live") {
+		t.Errorf("production default .env missing ORCHESTRA_DISPATCH_MODE=live:\n%s", string(prodEnvRaw))
+	}
+
+	prodCanaryDir := filepath.Join(tmp, "prod-canary")
+	stdout.Reset()
+	stderr.Reset()
+	rc = run([]string{
+		"deploy", "render-env",
+		"--repo-root", repoRoot(t),
+		"--manifest", manifestPath,
+		"--output-dir", prodCanaryDir,
+		"--env", "production",
+		"--dispatch-mode", "canary",
+		"--redis-addr", "valkey.prod.internal:6379",
+		"--server-hash", strings.Repeat("a", 64),
+		"--relay-hash", strings.Repeat("b", 64),
+		"--health-hash", strings.Repeat("c", 64),
+	}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 0 {
+		t.Fatalf("deploy render-env --env production --dispatch-mode canary rc=%d, stderr=%s", rc, stderr.String())
+	}
+	canaryEnvRaw, err := os.ReadFile(filepath.Join(prodCanaryDir, ".env"))
+	if err != nil {
+		t.Fatalf("read production canary .env: %v", err)
+	}
+	if !strings.Contains(string(canaryEnvRaw), "ORCHESTRA_DISPATCH_MODE=canary") {
+		t.Errorf("production canary .env missing ORCHESTRA_DISPATCH_MODE=canary:\n%s", string(canaryEnvRaw))
+	}
+
+	prodActiveDir := filepath.Join(tmp, "prod-active")
+	stdout.Reset()
+	stderr.Reset()
+	rc = run([]string{
+		"deploy", "render-env",
+		"--repo-root", repoRoot(t),
+		"--manifest", manifestPath,
+		"--output-dir", prodActiveDir,
+		"--env", "production",
+		"--dispatch-mode", "active",
+		"--redis-addr", "valkey.prod.internal:6379",
+		"--server-hash", strings.Repeat("a", 64),
+		"--relay-hash", strings.Repeat("b", 64),
+		"--health-hash", strings.Repeat("c", 64),
+	}, strings.NewReader(""), &stdout, &stderr)
+	if rc != 1 || !strings.Contains(stderr.String(), "shadow, canary, or live") {
+		t.Fatalf("deploy render-env --dispatch-mode active must fail closed with canonical modes, got rc=%d stderr=%s", rc, stderr.String())
+	}
+	if _, err := os.Stat(prodActiveDir); !os.IsNotExist(err) {
+		t.Fatalf("expected invalid --dispatch-mode active not to create bundle dir, stat err=%v", err)
 	}
 }
 

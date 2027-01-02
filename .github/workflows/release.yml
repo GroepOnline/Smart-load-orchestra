@@ -1116,7 +1116,7 @@ jobs:
             --manifest dist-staging/oci-images-manifest.json
             --staging-report dist-staging/staging-verification.json
             --env production
-            --dispatch-mode active
+            --dispatch-mode live
             --ssh-target "$PROD_SSH_TARGET"
             --output "$prod_report"
             --summary-file "$GITHUB_STEP_SUMMARY"

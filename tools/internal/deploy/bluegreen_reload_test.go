@@ -159,7 +159,7 @@ func TestBlueGreenFourServiceProbesAndProductionLiveURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := (&BlueGreenDeployer{Verifier: okAttestationVerifier}).Rollout(context.Background(), RolloutConfig{
-		RepoRoot: repoRootForTest(t), Environment: EnvProduction, DispatchMode: DispatchActive,
+		RepoRoot: repoRootForTest(t), Environment: EnvProduction, DispatchMode: DispatchLive,
 		RedisAddr: "valkey.prod.internal:6379", SSHTarget: "ubuntu@prod-host", ProxyReloadCommand: testProxyReloadCmd,
 		Manifest: m, ACLOptions: sampleACLOptions(), StagingReportPath: stagingPath,
 	}); err == nil || !strings.Contains(err.Error(), "live probe URL is required") {

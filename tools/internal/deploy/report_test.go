@@ -130,16 +130,12 @@ func TestVerifyStagingReportRejectsMissingProbesAndIdentityMismatch(t *testing.T
 	}
 }
 
-func TestVerifyProductionReportEnforcesFourServiceAndLiveRoutingProofs(t *testing.T) {
-	t.Parallel()
-	m := sampleManifest()
-	tmp := t.TempDir()
-
-	base := RolloutReport{
+func validProductionReportFixture(m ImageManifest, mode string) RolloutReport {
+	return RolloutReport{
 		SchemaVersion:       RolloutReportSchemaVersion,
 		Kind:                RolloutReportKind,
 		Environment:         EnvProduction,
-		DispatchMode:        DispatchActive,
+		DispatchMode:        mode,
 		Repository:          m.Repository,
 		Tag:                 m.Tag,
 		Version:             m.Version,
@@ -168,6 +164,14 @@ func TestVerifyProductionReportEnforcesFourServiceAndLiveRoutingProofs(t *testin
 			},
 		},
 	}
+}
+
+func TestVerifyProductionReportEnforcesFourServiceAndLiveRoutingProofs(t *testing.T) {
+	t.Parallel()
+	m := sampleManifest()
+	tmp := t.TempDir()
+
+	base := validProductionReportFixture(m, DispatchLive)
 
 	validHTTPSPath := filepath.Join(tmp, "prod_https.json")
 	if err := writeJSONFile(validHTTPSPath, base); err != nil {
