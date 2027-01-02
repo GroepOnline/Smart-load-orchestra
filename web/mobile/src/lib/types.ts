@@ -37,6 +37,67 @@ export interface SystemRecord {
   last_heartbeat_at?: string;
 }
 
+export interface ServiceReadinessCheck {
+  tcp_port?: number;
+  timeout_sec?: number;
+  interval_ms?: number;
+}
+
+export interface ServiceResources {
+  cpu_millis?: number;
+  memory_bytes?: number;
+}
+
+export interface ServiceContainerRecord {
+  name: string;
+  image: string;
+  env?: Record<string, string>;
+  ports?: number[];
+  readiness?: ServiceReadinessCheck | null;
+  resources?: ServiceResources | null;
+}
+
+export interface ResolvedJobOutputs {
+  env?: Record<string, string>;
+  needs?: Record<string, string>;
+}
+
+export interface AttemptCacheTelemetry {
+  hits: number;
+  misses: number;
+  remote_hits: number;
+  remote_misses: number;
+  remote_download_bytes: number;
+  remote_upload_bytes: number;
+  remote_latency_ms: number;
+}
+
+export interface AttemptRecord {
+  id: string;
+  revision?: number;
+  created_at?: string;
+  updated_at?: string;
+  job_id: string;
+  system_id: string;
+  state: string;
+  outcome_class?: string | null;
+  isolation_class?: string;
+  measured_duration_ms?: number | null;
+  log_complete?: boolean | null;
+  cache_telemetry?: AttemptCacheTelemetry | null;
+  outputs?: Record<string, string>;
+}
+
+export interface AttemptLogEntry {
+  offset: number;
+  message: string;
+}
+
+export interface AttemptLogsPage {
+  items: AttemptLogEntry[];
+  next_cursor?: string;
+}
+
 export interface JobRecord {
   id: string;
   revision: number;
@@ -61,6 +122,11 @@ export interface JobRecord {
   handoff_mode?: string;
   system_id?: string;
   display_name?: string;
+  latest_attempt_id?: string | null;
+  service_refs?: string[];
+  services?: ServiceContainerRecord[];
+  outputs?: Record<string, string>;
+  resolved_outputs?: ResolvedJobOutputs | null;
 }
 
 export interface ApprovalRecord {

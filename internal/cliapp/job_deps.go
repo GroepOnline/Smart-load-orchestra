@@ -84,6 +84,9 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 	estimatedUnits := fs.Int64("estimated-units", 1, "estimated execution units")
 	budgetID := fs.String("budget-id", "", "optional budget id (bud_...)")
 	dependsOn := fs.StringArray("depends-on", nil, "upstream dependency <job_id>[:allow_failure] (repeatable)")
+	serviceRefs := fs.StringArray("service-ref", nil, "profile service template name to attach as sidecar (repeatable)")
+	services := fs.StringArray("service", nil, "inline sidecar <name>=<image>[,port=<n>][,tcp_port=<n>][,cpu=<m>][,memory=<b>] or JSON object (repeatable)")
+	outputInputs := fs.StringArray("output-input", nil, "upstream output binding <job_id>:<key>[=<env>][@<needs_job_id>][:required] (repeatable)")
 	idemKey := fs.String("idempotency-key", "", "Idempotency-Key header value (default: generated)")
 	expectedMode := fs.String("expected-dispatch-mode", "", "optional rollout-mode guard (shadow|canary|live)")
 	useDefaults := fs.Bool("use-defaults", false, "resolve missing pool/profile/source/tenant defaults from /v1/control/onboarding/status")
@@ -113,6 +116,9 @@ func jobCreateCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 		estimatedUnits: *estimatedUnits,
 		budgetID:       *budgetID,
 		dependsOn:      *dependsOn,
+		serviceRefs:    *serviceRefs,
+		services:       *services,
+		outputInputs:   *outputInputs,
 	})
 	if err != nil {
 		return err
@@ -227,6 +233,9 @@ type jobCreateFlags struct {
 	budgetID       string
 	idempotencyKey string
 	dependsOn      []string
+	serviceRefs    []string
+	services       []string
+	outputInputs   []string
 }
 
 var jobCreateInlineFlags = []string{
@@ -315,22 +324,8 @@ func buildJobCreatePayload(fs *pflag.FlagSet, stdin io.Reader, filePath string, 
 	if err != nil {
 		return nil, "", false, err
 	}
-	var existingDeps []domain.JobDependency
-	if rawDeps, ok := doc["depends_on"]; ok && rawDeps != nil {
-		encoded, err := json.Marshal(rawDeps)
-		if err != nil {
-			return nil, "", false, fmt.Errorf("encode existing depends_on: %w", err)
-		}
-		if err := json.Unmarshal(encoded, &existingDeps); err != nil {
-			return nil, "", false, fmt.Errorf("decode existing depends_on: %w", err)
-		}
-	}
-	if len(existingDeps) > 0 || len(f.dependsOn) > 0 {
-		merged, err := mergeDependsOnFlags(existingDeps, f.dependsOn)
-		if err != nil {
-			return nil, "", false, err
-		}
-		doc["depends_on"] = merged
+	if err := mergeJobExecFlags(doc, f.dependsOn, f.serviceRefs, f.services, f.outputInputs); err != nil {
+		return nil, "", false, err
 	}
 	encoded, err := json.Marshal(doc)
 	if err != nil {
@@ -373,6 +368,10 @@ func jobTemplateCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	handoffMode := fs.String("handoff-mode", "jit_ephemeral", "handoff mode (jit_ephemeral|external-ci|http-burst|cd)")
 	estimatedUnits := fs.Int64("estimated-units", 1, "estimated execution units")
 	budgetID := fs.String("budget-id", "", "optional budget id (bud_...)")
+	dependsOn := fs.StringArray("depends-on", nil, "upstream dependency <job_id>[:allow_failure] (repeatable)")
+	serviceRefs := fs.StringArray("service-ref", nil, "profile service template name to attach as sidecar (repeatable)")
+	services := fs.StringArray("service", nil, "inline sidecar <name>=<image>[,port=<n>][,tcp_port=<n>][,cpu=<m>][,memory=<b>] or JSON object (repeatable)")
+	outputInputs := fs.StringArray("output-input", nil, "upstream output binding <job_id>:<key>[=<env>][@<needs_job_id>][:required] (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return nil
@@ -399,6 +398,20 @@ func jobTemplateCmd(ctx context.Context, args []string, stdout, stderr io.Writer
 	}))
 	if err != nil {
 		return err
+	}
+	if len(*dependsOn) > 0 || len(*serviceRefs) > 0 || len(*services) > 0 || len(*outputInputs) > 0 {
+		var doc map[string]any
+		if err := json.Unmarshal(rendered, &doc); err != nil {
+			return fmt.Errorf("decode job template: %w", err)
+		}
+		if err := mergeJobExecFlags(doc, *dependsOn, *serviceRefs, *services, *outputInputs); err != nil {
+			return err
+		}
+		encoded, err := json.MarshalIndent(doc, "", "  ")
+		if err != nil {
+			return fmt.Errorf("encode job template: %w", err)
+		}
+		rendered = append(encoded, '\n')
 	}
 	return writeBody(stdout, rendered)
 }

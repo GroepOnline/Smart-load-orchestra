@@ -337,6 +337,14 @@ export function createOrchestraStore() {
       );
     },
 
+    async loadJobAttempts(jobId: string, cursor?: string) {
+      return api.listJobAttempts(jobId, cursor);
+    },
+
+    async loadAttemptLogs(attId: string, cursor?: string) {
+      return api.getAttemptLogs(attId, cursor);
+    },
+
     async mutateApproval(id: string, action: "approve" | "reject") {
       const item = approvals.find((a) => a.id === id);
       if (!item) return;

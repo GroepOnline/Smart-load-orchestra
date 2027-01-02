@@ -57,6 +57,8 @@ var commands = map[string]commandFunc{
 	"health":              fixedGetCmd("/healthz"),
 	"ready":               fixedGetCmd("/readyz"),
 	"job":                 jobCmd,
+	"profile":             profileCmd,
+	"cache-store":         cacheStoreCmd,
 	"schedule":            scheduleCmd,
 	"event-trigger":       eventTriggerCmd,
 	"attempt":             telemetryIDGetCmd("attempt", "/v1/telemetry/attempts/{id}"),
@@ -164,6 +166,8 @@ Commands:
   health       Read GET /healthz
   ready        Read GET /readyz
   job          List, inspect, create, template, submit batch/retry-subgraph, list attempts for, cancel, or retry control-plane jobs
+  profile      List or inspect execution profiles (service templates and cache bindings)
+  cache-store  List or inspect CAS cache stores
   schedule     List, inspect, create, update, pause, resume, trigger, backfill, or delete schedules
   event-trigger  List, inspect, create, update, delete, or dry-run evaluate event triggers
   attempt      Inspect one live runtime attempt
