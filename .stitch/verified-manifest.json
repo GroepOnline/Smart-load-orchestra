@@ -5,72 +5,89 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "c0f5842e4dbeb92ca184489774dbf107724f01a8",
-  "base_tree_sha": "244a90b0d68d9a59a62026626682b3e75c1c62c9",
-  "diff_digest_sha256": "e2de01663db484b7b3d3d82ee00e80ac5544240eddea4350ee4c2553f9757860",
+  "base_sha": "e331d8ddbace32b6a2948769a2261abe43b9779d",
+  "base_tree_sha": "b052c64b3b29bd7cb04e559d326db4098dedb64d",
+  "diff_digest_sha256": "a48aa4bcd53f4da4c6583c0de760a223e345c89842c41bcfa8939a8093d84e7e",
   "checks": [
-    "verify-gate"
+    "check-file-budgets",
+    "go-build",
+    "go-fix",
+    "go-vet",
+    "golangci-lint",
+    "revive",
+    "targeted-race-tests",
+    "tests-architecture"
   ],
   "changed_files": [
     {
-      "path": "configs/ilb-autoresearch-baseline.jsonl",
+      "path": "internal/bridge/workflow/outputs/outputs.go",
       "status": "M",
-      "sha256": "7e2788c5b84ed2b9c997e3c84169cd81af6d0f79f80fc5ed5f89cb646022168a"
+      "sha256": "26639daf4f7c2fe5b4515d0a3cc43bcab4c3a29fd61006baff39c6c642cfdb0a"
     },
     {
-      "path": "internal/control/jobs_dedupe.go",
+      "path": "internal/bridge/workflow/workflow_binding.go",
       "status": "M",
-      "sha256": "92a3d818d4ad6f35745a58455719934365ab5f7db64c8704f7f2ec9590f4d016"
+      "sha256": "0584e17f86ef8cd8af137053cdb7bb9ec88041e36eb883608b773e04a8008839"
     },
     {
-      "path": "internal/control/workflow_concurrency.go",
+      "path": "internal/bridge/workflow/workflow_binding_helpers.go",
       "status": "M",
-      "sha256": "10063275a4b82c7e9d2e53bd447c8f27e87df86fa055de47d6baf2b75953f238"
+      "sha256": "5d5e2467f461b10c0e35e9728600d91a08c23b0037ff62a29c2b65e9d587d874"
     },
     {
-      "path": "internal/redistest/server.go",
+      "path": "internal/bridge/workflow/workflow_binding_outputs_test.go",
       "status": "M",
-      "sha256": "502fccef65295213d604f87981ad1ebb5a855685f48fc8632d35ea3f28e917b9"
+      "sha256": "0ef0d16ffac078d02816a6c486a8035a6fe83c1d938297f8ede584b9924fbf13"
     },
     {
-      "path": "internal/relay/destination_cache.go",
+      "path": "internal/domain/validate_job_gate.go",
       "status": "M",
-      "sha256": "c0a969eceeb4ba06ba99bf9bab9ad11c6a1c2b95f12b4c881b65b942e412a7fe"
+      "sha256": "c077e1720452703ecde9a4150423942ce4424b71d3c1d4be3af6b104de4b5ed1"
     },
     {
-      "path": "internal/relay/worker.go",
+      "path": "internal/nodeapi/outputs_test.go",
       "status": "M",
-      "sha256": "193367bcacd9d45b8950b079fd3ded98fcb0ed1ed188b10799d9107f6d4010ac"
+      "sha256": "54013c4c18f9154265f7245aa26532b09d2f8ee99b3370130536e3ec77a77dcd"
     },
     {
-      "path": "internal/telemetryapi/event_hub_arrival_test.go",
+      "path": "internal/nodeapi/reconciliation.go",
       "status": "M",
-      "sha256": "6ecb6b9f008c14b6d7a2409e647d489530d12772507453f9f42f64e4c7453be2"
+      "sha256": "70d73e5f335a25cc0c23f23e732e175454fff3fd0a8ccabaa80acbdbfb7d45fc"
     },
     {
-      "path": "internal/telemetryapi/overview/overview.go",
+      "path": "internal/outputs/outputs.go",
       "status": "M",
-      "sha256": "572b757ac8c6d858e639aaec27749fd9333c5f194a29d455149547e70d54c8bf"
+      "sha256": "ced4719cb6639996d977c9990d08eb45322fd952c3e87e0420f6fb765c6a7bde"
     },
     {
-      "path": "internal/telemetryapi/stream.go",
+      "path": "internal/outputs/outputs_test.go",
       "status": "M",
-      "sha256": "a0dc69380d0b821a814fb7d41dae87e7f9cd6819936747ac1484167e52e5fd6c"
+      "sha256": "6a9ba4ea193a9aa6fbad5e3ef658c93a4ca197938912e0501584f3ae6228cd96"
     },
     {
-      "path": "internal/tokenlifecycle/lifecycle.go",
+      "path": "internal/runtime/outputs/outputs.go",
       "status": "M",
-      "sha256": "9fd1708d32cc7d647c9ddf5b2a8687f014a410a3935d225bc2458af9eba38bf8"
+      "sha256": "ff2261c5bbc6d55570af290451b2cd336e879837d68208653fc2efa4aff9759f"
     },
     {
-      "path": "tools/ilb-autoresearch/main.go",
+      "path": "internal/runtime/outputs/outputs_test.go",
       "status": "M",
-      "sha256": "ec0ce5647391ffafc7d9cf3460ecccf3380c63f0ae0879389e9fd5ca34812cc5"
+      "sha256": "e5820c50b693e0632111fe3fc38cd09aa19eaed586ead2c0fd3bfe6d01abf0fb"
     },
     {
-      "path": "tools/ilb-autoresearch/main_test.go",
+      "path": "internal/runtime/outputs_test.go",
       "status": "M",
-      "sha256": "6eaf0aa1bd264bc9ded1be0d6fb38dbd123d6b483467648bd30f5c342a814c4d"
+      "sha256": "e3a782f900c5a455fb638bdda5fdd925532df171188c18c785b136bff85b7deb"
+    },
+    {
+      "path": "internal/runtime/prepare.go",
+      "status": "M",
+      "sha256": "a9f26985cd13b263ca5bdbb1f34dd080f845ed844944e94eeabdf77735dcc0ae"
+    },
+    {
+      "path": "tools/check-file-budgets/baseline.json",
+      "status": "M",
+      "sha256": "c892f9802e97005b3d787fe67538c2f99c58a3f494f3c69237f33542152a7cb5"
     }
   ],
   "proof_artifacts": [
