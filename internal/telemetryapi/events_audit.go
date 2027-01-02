@@ -218,6 +218,7 @@ func (q *eventQueryService) GetAttempt(ctx context.Context, attemptID string) (t
 	if err := applyRuntimeAttemptOptionalEvidence(fields, &out); err != nil {
 		return telemetryhttp.RuntimeAttempt{}, err
 	}
+	overview.ApplyAttemptTelemetry(att, &out)
 	return out, nil
 }
 
@@ -241,7 +242,7 @@ func applyRuntimeAttemptOptionalEvidence(fields map[string]string, out *telemetr
 		}
 		out.ExecutorDigest = &digest
 	}
-	return nil
+	return overview.ApplyRuntimeAttemptEvidence(fields, out)
 }
 
 func (q *eventQueryService) GetAttemptLogs(ctx context.Context, attemptID string, cursor *string) (Page[telemetryhttp.LogRecord], error) {
@@ -256,8 +257,7 @@ func (q *eventQueryService) GetAttemptLogs(ctx context.Context, attemptID string
 	}
 	after := int64(-1)
 	if cursor != nil && *cursor != "" {
-		after, err = strconv.ParseInt(*cursor, 10, 64)
-		if err != nil || after < 0 {
+		if after, err = strconv.ParseInt(*cursor, 10, 64); err != nil || after < 0 {
 			return Page[telemetryhttp.LogRecord]{}, fmt.Errorf("%w: invalid log cursor", ErrBadRequest)
 		}
 	}

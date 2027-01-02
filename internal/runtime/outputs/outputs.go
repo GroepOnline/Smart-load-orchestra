@@ -32,6 +32,10 @@ func FilePath(workspace string) string {
 
 // PrepareFile creates a fresh, symlink-free, mode-0600 output file inside workspace.
 func PrepareFile(workspace string) (string, error) {
+	return prepareRegularOutputFile(workspace, "chef_output", "attempt output file")
+}
+
+func prepareRegularOutputFile(workspace, filename, label string) (string, error) {
 	outputsDir := filepath.Join(workspace, "outputs")
 	if err := os.MkdirAll(outputsDir, 0o700); err != nil {
 		return "", err
@@ -43,22 +47,22 @@ func PrepareFile(workspace string) (string, error) {
 	if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
 		return "", errors.New("runtime: attempt outputs directory is not a regular directory")
 	}
-	outputPath := filepath.Join(outputsDir, "chef_output")
-	if info, err := os.Lstat(outputPath); err == nil {
+	filePath := filepath.Join(outputsDir, filename)
+	if info, err := os.Lstat(filePath); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return "", errors.New("runtime: attempt output file is not a regular file")
+			return "", errors.New("runtime: " + label + " is not a regular file")
 		}
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
-	f, err := os.OpenFile(outputPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600) //nolint:gosec // path is inside runner-controlled attempt workspace
+	f, err := os.OpenFile(filePath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600) //nolint:gosec // path is inside runner-controlled attempt workspace
 	if err != nil {
 		return "", err
 	}
 	if err := f.Close(); err != nil {
 		return "", err
 	}
-	return outputPath, nil
+	return filePath, nil
 }
 
 func verifyContainment(workspace, outputPath string) (string, error) {

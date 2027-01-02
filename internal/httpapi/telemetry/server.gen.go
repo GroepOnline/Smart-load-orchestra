@@ -41,6 +41,27 @@ func (e ActiveAttemptState) Valid() bool {
 	}
 }
 
+// Defines values for AttemptAnnotationLevel.
+const (
+	Error   AttemptAnnotationLevel = "error"
+	Notice  AttemptAnnotationLevel = "notice"
+	Warning AttemptAnnotationLevel = "warning"
+)
+
+// Valid indicates whether the value is a known member of the AttemptAnnotationLevel enum.
+func (e AttemptAnnotationLevel) Valid() bool {
+	switch e {
+	case Error:
+		return true
+	case Notice:
+		return true
+	case Warning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionTraceImpactInputsArtifactFailurePolicy.
 const (
 	DecisionTraceImpactInputsArtifactFailurePolicyFail DecisionTraceImpactInputsArtifactFailurePolicy = "fail"
@@ -659,6 +680,36 @@ type ArtifactDownload struct {
 	Url          string    `json:"url"`
 }
 
+// AttemptAnnotation Structured log annotation extracted from ::error::, ::warning::, or ::notice:: workflow commands.
+type AttemptAnnotation struct {
+	// Col Optional 1-based start column number.
+	Col *int `json:"col,omitempty"`
+
+	// EndColumn Optional 1-based end column number.
+	EndColumn *int `json:"end_column,omitempty"`
+
+	// EndLine Optional 1-based end line number.
+	EndLine *int `json:"end_line,omitempty"`
+
+	// File Optional workspace-relative file path associated with the annotation.
+	File *string `json:"file,omitempty"`
+
+	// Level Severity level of the annotation.
+	Level AttemptAnnotationLevel `json:"level"`
+
+	// Line Optional 1-based start line number.
+	Line *int `json:"line,omitempty"`
+
+	// Message Secret-redacted annotation message text.
+	Message string `json:"message"`
+
+	// Title Optional short title for the annotation.
+	Title *string `json:"title,omitempty"`
+}
+
+// AttemptAnnotationLevel Severity level of the annotation.
+type AttemptAnnotationLevel string
+
 // AttemptArtifact Indexed build artifact metadata recorded when an attempt presigns an upload.
 type AttemptArtifact struct {
 	ArtifactPath string    `json:"artifact_path"`
@@ -1004,6 +1055,9 @@ type ProblemCode string
 
 // RuntimeAttempt Live runtime projection of one execution attempt of a job on an assigned runner system.
 type RuntimeAttempt struct {
+	// Annotations Optional bounded, secret-redacted structured log annotations emitted by the attempt.
+	Annotations *[]AttemptAnnotation `json:"annotations,omitempty"`
+
 	// CacheTelemetry Per-attempt local and remote build cache hit/miss and transfer metrics reported at terminal completion.
 	CacheTelemetry *struct {
 		Hits                *int64 `json:"hits,omitempty"`
@@ -1038,8 +1092,11 @@ type RuntimeAttempt struct {
 	Revision      int64                       `json:"revision"`
 	SchemaVersion RuntimeAttemptSchemaVersion `json:"schema_version"`
 	State         RuntimeAttemptState         `json:"state"`
-	SystemId      string                      `json:"system_id"`
-	UpdatedAt     time.Time                   `json:"updated_at"`
+
+	// Summary Optional bounded, secret-redacted Markdown step summary emitted by the attempt.
+	Summary   *string   `json:"summary,omitempty"`
+	SystemId  string    `json:"system_id"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // RuntimeAttemptHandoffMode defines model for RuntimeAttempt.HandoffMode.

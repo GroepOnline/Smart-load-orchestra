@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/domain"
+	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/cachepresign"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/nodeapi/ilbexec"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/redisstore"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/telemetryapi"
@@ -480,10 +481,11 @@ type Attempt struct {
 	State              domain.AttemptState           `json:"state"`
 	OutcomeClass       *domain.OutcomeClass          `json:"outcome_class,omitempty"`
 	Outputs            map[string]string             `json:"outputs,omitempty"`
-	Revision           int64                         `json:"revision"`
-	CreatedAt          time.Time                     `json:"created_at"`
-	UpdatedAt          time.Time                     `json:"updated_at"`
-	SchemaVersion      string                        `json:"schema_version"`
+	cachepresign.AttemptEvidence
+	Revision      int64     `json:"revision"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	SchemaVersion string    `json:"schema_version"`
 }
 
 func (s *Service) ChannelPollInterval() time.Duration { return s.cfg.ChannelPollInterval }

@@ -142,6 +142,56 @@
         "maxLength": 8192
       }
     },
+    "summary": {
+      "type": "string",
+      "maxLength": 65536,
+      "description": "Bounded, secret-redacted Markdown step summary emitted by the attempt via CHEF_STEP_SUMMARY or GITHUB_STEP_SUMMARY."
+    },
+    "annotations": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Bounded, secret-redacted structured annotations extracted from ::error::, ::warning::, and ::notice:: workflow commands.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": ["notice", "warning", "error"]
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "file": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "end_line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "col": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "end_column": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 256
+          }
+        },
+        "required": ["level", "message"],
+        "additionalProperties": false
+      }
+    },
     "traceparent": {
       "type": "string",
       "minLength": 55,

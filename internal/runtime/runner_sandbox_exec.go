@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/GroepOnline/Smart-load-orchestra/internal/clock"
+	runtimeoutputs "github.com/GroepOnline/Smart-load-orchestra/internal/runtime/outputs"
 	"github.com/GroepOnline/Smart-load-orchestra/internal/sigstoreverify"
 )
 
@@ -92,7 +93,11 @@ func runDirectSandbox(
 	timeout <-chan time.Time,
 	timeoutDeadline time.Time,
 ) (int, bool, error) {
-	appendLine := func(line string) { r.logbuf.Append([]byte(line)) }
+	annotations := &runtimeoutputs.AnnotationCollector{}
+	appendLine := func(line string) {
+		annotations.ObserveLine(line)
+		r.logbuf.Append([]byte(line))
+	}
 	pendingLimit := byteCountForInt64(r.cfg.Policy.OfflineLogBufferBytes)
 	stdout := &lineWriter{append: appendLine, maxPending: pendingLimit}
 	stderr := &lineWriter{append: appendLine, maxPending: pendingLimit}
@@ -158,6 +163,7 @@ func runDirectSandbox(
 	proc := &preparedProcess{
 		stdout:         stdout,
 		stderr:         stderr,
+		annotations:    annotations,
 		executorDigest: prepared.Sandbox.ExecutorDigest,
 	}
 	return r.finishSupervisedExecution(ctx, attemptID, fenceToken, prepared, proc, supervisor, waitRes)

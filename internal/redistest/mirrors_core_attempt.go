@@ -255,32 +255,31 @@ type completeInput struct {
 	fence, sysID, aid, outcome, reason, outcomeClass  string
 	legacyBudget, executorDigest, measuredDurationRaw string
 	logComplete, outputsJSON, cacheTelemetry          string
+	summary, annotationsJSON                          string
+}
+
+func optArg(args []string, idx int) string {
+	if len(args) > idx {
+		return args[idx]
+	}
+	return ""
 }
 
 func parseCompleteInput(keys, args []string) (completeInput, *ReplyError) {
-	if len(keys) != 7 || (len(args) != 12 && len(args) != 13 && len(args) != 14) {
+	if len(keys) != 7 || len(args) < 12 || len(args) > 16 {
 		return completeInput{}, ErrReply("ERR_BAD_INPUT")
-	}
-	outputsJSON, cacheTelemetry := "", ""
-	if len(args) >= 13 {
-		outputsJSON = args[12]
-	}
-	if len(args) >= 14 {
-		cacheTelemetry = args[13]
 	}
 	in := completeInput{
 		now: atoi(args[0]), fence: args[1], sysID: args[2], aid: args[3],
 		outcome: args[4], reason: args[5], outcomeClass: args[7],
 		legacyBudget: args[8], executorDigest: args[9], logComplete: args[11],
-		outputsJSON: outputsJSON, cacheTelemetry: cacheTelemetry,
+		outputsJSON: optArg(args, 12), cacheTelemetry: optArg(args, 13),
+		summary: optArg(args, 14), annotationsJSON: optArg(args, 15),
 	}
 	if rerr := parseCompleteMetrics(&in, args[6], args[10]); rerr != nil {
 		return completeInput{}, rerr
 	}
-	if rerr := validateCompleteKeys(keys, in.sysID, in.aid); rerr != nil {
-		return completeInput{}, rerr
-	}
-	return in, nil
+	return in, validateCompleteKeys(keys, in.sysID, in.aid)
 }
 
 func parseCompleteMetrics(in *completeInput, measuredRaw, durationRaw string) *ReplyError {
@@ -321,32 +320,26 @@ var validOutcomeClasses = map[string]string{
 }
 
 func validateCompleteOutcome(outcome, outcomeClass string) *ReplyError {
-	if outcome != "succeeded" && outcome != "failed" && outcome != "cancelled" {
+	switch {
+	case outcome != "succeeded" && outcome != "failed" && outcome != "cancelled":
 		return ErrReply("ERR_BAD_OUTCOME")
-	}
-	wantOutcome, ok := validOutcomeClasses[outcomeClass]
-	if !ok {
+	case validOutcomeClasses[outcomeClass] == "":
 		return ErrReply("ERR_BAD_OUTCOME_CLASS")
-	}
-	if wantOutcome != outcome {
+	case validOutcomeClasses[outcomeClass] != outcome:
 		return ErrReply("ERR_OUTCOME_CLASS_MISMATCH")
 	}
 	return nil
 }
 
+func matchesOptionalField(actual, want string) bool { return want == "" || actual == want }
+
 func isIdempotentComplete(att map[string]string, state string, in completeInput) bool {
-	if state != "succeeded" && state != "failed" && state != "cancelled" {
-		return false
-	}
-	return state == in.outcome &&
-		att["outcome_reason"] == in.reason &&
-		att["measured_usage"] == strconv.FormatInt(in.measured, 10) &&
-		att["outcome_class"] == in.outcomeClass &&
-		att["measured_duration_ms"] == in.measuredDurationRaw &&
-		(in.logComplete == "" || att["log_complete"] == in.logComplete) &&
-		(in.executorDigest == "" || att["executor_digest"] == in.executorDigest) &&
-		att["outputs_json"] == in.outputsJSON &&
-		(in.cacheTelemetry == "" || att["cache_telemetry"] == in.cacheTelemetry)
+	return (state == "succeeded" || state == "failed" || state == "cancelled") &&
+		state == in.outcome && att["outcome_reason"] == in.reason && att["outputs_json"] == in.outputsJSON &&
+		att["measured_usage"] == strconv.FormatInt(in.measured, 10) && att["outcome_class"] == in.outcomeClass &&
+		att["measured_duration_ms"] == in.measuredDurationRaw && matchesOptionalField(att["log_complete"], in.logComplete) &&
+		matchesOptionalField(att["executor_digest"], in.executorDigest) && matchesOptionalField(att["cache_telemetry"], in.cacheTelemetry) &&
+		att["summary"] == in.summary && att["annotations_json"] == in.annotationsJSON
 }
 
 func mirrorComplete(f *Server, keys, args []string) (any, *ReplyError) {

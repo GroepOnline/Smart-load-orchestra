@@ -18,11 +18,17 @@ import (
 const testDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 type fakeControl struct {
-	job domain.Job
-	err error
+	job        domain.Job
+	err        error
+	attempt    domain.Attempt
+	attemptErr error
 }
 
 func (f fakeControl) GetJob(context.Context, string) (domain.Job, error) { return f.job, f.err }
+
+func (f fakeControl) GetAttempt(context.Context, string) (domain.Attempt, error) {
+	return f.attempt, f.attemptErr
+}
 
 type checkCall struct {
 	kind string
@@ -605,7 +611,7 @@ func TestProcessBatchLegacyEventIDCursorReprocessesConservatively(t *testing.T) 
 func TestCheckOutputEscapesUntrustedCommandMetadata(t *testing.T) {
 	job := testJob()
 	job.Impact.Command = "<script>alert(1)</script>\n`markdown`"
-	out := checkOutput(CompletionEvidence{AttemptID: "att", SystemID: "sys", OutcomeClass: domain.OutcomeClassPassed}, job, "success")
+	out := checkOutput(CompletionEvidence{AttemptID: "att", SystemID: "sys", OutcomeClass: domain.OutcomeClassPassed}, job, domain.Attempt{}, "success")
 	if out == nil || strings.Contains(out.Text, "<script>") || strings.Contains(out.Text, "\n`markdown`") {
 		t.Fatalf("output text does not escape command metadata: %q", out.Text)
 	}
@@ -618,7 +624,7 @@ func TestCheckOutputIncludesExactExecutionTimeoutEvidence(t *testing.T) {
 	job := testJob()
 	timeout := int64(600)
 	job.Impact.ExecutionTimeoutSec = &timeout
-	out := checkOutput(CompletionEvidence{AttemptID: "att", SystemID: "sys", OutcomeClass: domain.OutcomeClassTimedOut}, job, "timed_out")
+	out := checkOutput(CompletionEvidence{AttemptID: "att", SystemID: "sys", OutcomeClass: domain.OutcomeClassTimedOut}, job, domain.Attempt{}, "timed_out")
 	if out == nil || !strings.Contains(out.Text, "- execution_timeout_sec: <code>&#34;600&#34;</code>") {
 		t.Fatalf("output text missing exact timeout evidence: %q", out.Text)
 	}

@@ -156,6 +156,11 @@ func applyAttemptOptionalEvidence(fields map[string]string, attemptID string, ou
 		}
 		out.Outputs = outputs
 	}
+	ev, err := cachepresign.ParseAttemptEvidence(fields, attemptID)
+	if err != nil {
+		return err
+	}
+	out.AttemptEvidence = ev
 	return validateAttemptOutcomeEvidence(attemptID, out)
 }
 
