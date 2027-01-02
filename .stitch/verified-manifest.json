@@ -7,7 +7,7 @@
   "base_ref": "origin/main",
   "base_sha": "eedb32a60431adad4ebffb7aa8946e53ed820d1c",
   "base_tree_sha": "df2e6fe0af7fb8e596bd1ac10e9af9ff48661c70",
-  "diff_digest_sha256": "e2b8348ad4d4b4a3863522e46fa5fd02bd3ecff582629b8b8b5106bdd1073e41",
+  "diff_digest_sha256": "3387ea88e058b54523ab89d39bf6fa71e75a304843eaafaf44c799e25095f102",
   "checks": [
     "verify-gate"
   ],
@@ -286,6 +286,11 @@
       "path": "tools/check-file-budgets/baseline.json",
       "status": "M",
       "sha256": "9edd8470ed6d127085f67a007939f342478426743201fab5ef82877aa1f093e2"
+    },
+    {
+      "path": "tools/internal/codegen/mcp_tools_test.go",
+      "status": "M",
+      "sha256": "b5a6cca29a93cb444a3f970302a0971f0d773220beb419fb7bb74cdb6e26e50d"
     }
   ],
   "proof_artifacts": [
