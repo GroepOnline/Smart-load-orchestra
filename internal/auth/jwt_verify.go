@@ -4,15 +4,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
+
+	"github.com/GroepOnline/Smart-load-orchestra/internal/auth/dpopfast"
 	"github.com/lestrrat-go/jwx/v4/jwa"
 	"github.com/lestrrat-go/jwx/v4/jws"
 	"github.com/lestrrat-go/jwx/v4/jwt"
-	"time"
 )
 
 // peekProtectedHeader extracts the JWS protected algorithm and key ID without
 // trusting any token content. Multi-signature and headerless tokens are rejected.
 func peekProtectedHeader(raw string) (jwa.SignatureAlgorithm, string, error) {
+	if algName, kid, ok := dpopfast.PeekCompactHeader(raw); ok {
+		if alg, found := jwa.LookupSignatureAlgorithm(algName); found {
+			return alg, kid, nil
+		}
+	}
+	return peekProtectedHeaderSlow(raw)
+}
+
+func peekProtectedHeaderSlow(raw string) (jwa.SignatureAlgorithm, string, error) {
 	msg, err := jws.ParseString(raw)
 	if err != nil {
 		return jwa.EmptySignatureAlgorithm(), "", err

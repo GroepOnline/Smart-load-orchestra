@@ -5,37 +5,67 @@
   "skipped": 0,
   "clean_tree": true,
   "base_ref": "origin/main",
-  "base_sha": "be219661b1bf90310141a8f3a01f88d67e8b538d",
-  "base_tree_sha": "127caa99cbabd7d50597689f6115022549865f09",
-  "diff_digest_sha256": "5ee08b8c09b45d864ef3352367ecc894b46f7178ff2d04a87fd07c37555f3466",
+  "base_sha": "54f2a28706281e645161b178265fb21daa80951b",
+  "base_tree_sha": "248a58a66b8cc158fc419a6640cc44d93e2e3da8",
+  "diff_digest_sha256": "baa28cd02e48aac1cf8b5e57feecaa71cdcafead3db9b6fa01df6a4990aab73b",
   "checks": [
     "verify-gate"
   ],
   "changed_files": [
     {
-      "path": "internal/redact/matcher.go",
+      "path": "internal/auth/auth_bench_test.go",
       "status": "A",
-      "sha256": "7f9ff60140db36cfd1c8a7ef03970fcc9789c2cbafb4e805966645f39d03af34"
+      "sha256": "959235ea28fbc010e143391a0269a6c2c60c52f4bf0db5a65f9d69a2d659593a"
     },
     {
-      "path": "internal/redact/redact.go",
+      "path": "internal/auth/auth_hotpath_test.go",
+      "status": "A",
+      "sha256": "d39b0eddfffa754b7c3e30d92979a8e7789f9fcfa86a892aa9dcd6f0b09dcd64"
+    },
+    {
+      "path": "internal/auth/dpop_replay.go",
       "status": "M",
-      "sha256": "e89a2754e887f2bece460fe84c7180480518574a482d2bb70bc907bea3a7f93b"
+      "sha256": "ad3bc48f32a23189905a8ebdbd82b6b360915b970d948e63f8c38539ee65c92c"
     },
     {
-      "path": "internal/redact/redact_bench_test.go",
-      "status": "A",
-      "sha256": "13b21157b04dd6d2dfd62bc6e11fbd9c0f3553206ad009c52e0e12065551dd2c"
-    },
-    {
-      "path": "internal/redact/redact_hotpath_test.go",
-      "status": "A",
-      "sha256": "26ab8169b34070d84e2c8cceb706ad0f2afe869366b963d042cfbdec46fe13cd"
-    },
-    {
-      "path": "internal/redact/stream.go",
+      "path": "internal/auth/dpop_verify.go",
       "status": "M",
-      "sha256": "d0123e18ccc95da6336218b1aa230112d717449f92e3cc10b59de85cc5732076"
+      "sha256": "77a8c9ff05eb1942445e47a18699da109cc6559e3d1519d5d1a013376e17ae51"
+    },
+    {
+      "path": "internal/auth/dpopfast/doc.go",
+      "status": "A",
+      "sha256": "38d7d28d05f83c1401c92d087545139018c414bcc2f8fc3bdfa1c712db30c410"
+    },
+    {
+      "path": "internal/auth/dpopfast/dpop_fast.go",
+      "status": "A",
+      "sha256": "e269ac7e2a018a1bb625629435bb0860ce35c2eb71c0cbc435a461258e68c982"
+    },
+    {
+      "path": "internal/auth/dpopfast/dpop_fast_test.go",
+      "status": "A",
+      "sha256": "5e2a3da36272b06e88454d1469ae1b292258456beb7f01dfbbda8117a1b55cee"
+    },
+    {
+      "path": "internal/auth/jwt_verify.go",
+      "status": "M",
+      "sha256": "3837073bc6819587867a5a7de40db765ef3cfcddf03b9d67bfe56ad981865fcd"
+    },
+    {
+      "path": "internal/auth/middleware.go",
+      "status": "M",
+      "sha256": "e4a243f087feb6849fc9e075e3fed6369f4495e20262c9f684d5fbbf935c6dac"
+    },
+    {
+      "path": "internal/auth/oauth_dpop_test.go",
+      "status": "M",
+      "sha256": "7ef5cccf80616255986b63066305006ee821e7b81b79ea72f62c3cba796fdb52"
+    },
+    {
+      "path": "tools/check-file-budgets/baseline.json",
+      "status": "M",
+      "sha256": "7f95427dfe75871b5e46fc7377a367aef1e9af2138482b84d54f5647ca6aa134"
     }
   ],
   "proof_artifacts": [
