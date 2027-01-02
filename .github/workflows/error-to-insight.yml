@@ -1,9 +1,9 @@
 name: Error to insight
 
 # Aggregates error signals (failed workflows, Alertmanager alerts, Sentry
-# issues) into deduplicated GitHub issues via `chef-cli insight`. The pipeline is
-# notify-first: it opens or updates issues, never deploys or mutates runtime
-# state. See docs/runbooks/error-to-insight.md.
+# issues) into deduplicated Linear issues via `chef-cli insight --tracker=linear`.
+# The pipeline is notify-first: it opens or updates issues, never deploys or
+# mutates runtime state. See docs/runbooks/error-to-insight.md.
 
 on:
   workflow_run:
@@ -97,8 +97,6 @@ jobs:
       contents: read
       # Read workflow run metadata and job summaries for error aggregation.
       actions: read
-      # Open or update deduplicated insight issues via chef-cli insight.
-      issues: write
     runs-on: ["self-hosted", "Linux", "ARM64", "slo-arm64", "lanes-arm64"]
     timeout-minutes: 20
     if: >-
@@ -151,15 +149,6 @@ jobs:
       - name: Build chef-cli
         run: CGO_ENABLED=0 go build -o "${RUNNER_TEMP}/bin/chef-cli" ./cmd/chef-cli
 
-      - name: Ensure insight label exists
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh label create insight:auto \
-            --color 5319E7 \
-            --description "Auto-generated error insight from the error-to-insight pipeline" \
-            --force
-
       - name: Collect error events
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -176,10 +165,36 @@ jobs:
 
       - name: Triage and sync issues
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LINEAR_API_KEY: ${{ secrets.LINEAR_ACCESS_KEY || secrets.LINEAR_API_KEY }}
+          LINEAR_TEAM_ID: ${{ vars.LINEAR_TEAM_ID }}
+          LINEAR_PROJECT_ID: ${{ vars.LINEAR_PROJECT_ID }}
+          LINEAR_API_BASE: ${{ vars.LINEAR_API_BASE }}
+          INSIGHT_CONNECTOR_CONFIG: ${{ vars.INSIGHT_CONNECTOR_CONFIG }}
         run: |
           set -euo pipefail
-          args=(--repo "${REPOSITORY}" --branch "${DEFAULT_BRANCH}" --apply --label insight:auto)
+          if [ -z "${LINEAR_API_KEY:-}" ]; then
+            echo "LINEAR_API_KEY is not configured; skipping Linear insight triage."
+            exit 0
+          fi
+          if [ -z "${INSIGHT_CONNECTOR_CONFIG:-}" ] && [ -z "${LINEAR_TEAM_ID:-}" ]; then
+            echo "Neither INSIGHT_CONNECTOR_CONFIG nor LINEAR_TEAM_ID is configured; skipping Linear insight triage."
+            exit 0
+          fi
+          args=(--tracker=linear --token-env LINEAR_API_KEY --repo "${REPOSITORY}" --branch "${DEFAULT_BRANCH}" --apply --label insight:auto)
+          if [ -n "${INSIGHT_CONNECTOR_CONFIG:-}" ]; then
+            args+=(--connector-config "${INSIGHT_CONNECTOR_CONFIG}")
+          fi
+          if [ -n "${LINEAR_API_BASE:-}" ]; then
+            args+=(--api-base "${LINEAR_API_BASE}")
+          elif [ -z "${INSIGHT_CONNECTOR_CONFIG:-}" ]; then
+            args+=(--api-base "https://api.linear.app/graphql")
+          fi
+          if [ -n "${LINEAR_TEAM_ID:-}" ]; then
+            args+=(--linear-team-id "${LINEAR_TEAM_ID}")
+          fi
+          if [ -n "${LINEAR_PROJECT_ID:-}" ]; then
+            args+=(--linear-project-id "${LINEAR_PROJECT_ID}")
+          fi
           inputs=0
           for pair in \
             "auto:${RUNNER_TEMP}/insight/dispatch.json" \
@@ -196,7 +211,7 @@ jobs:
             echo "No error payloads were collected; nothing to triage."
             exit 0
           fi
-          "${RUNNER_TEMP}/bin/chef-cli" insight --token-env GH_TOKEN "${args[@]}" | tee "${RUNNER_TEMP}/insight/summary.json"
+          "${RUNNER_TEMP}/bin/chef-cli" insight "${args[@]}" | tee "${RUNNER_TEMP}/insight/summary.json"
 
       - name: Publish job summary
         if: always()

@@ -886,8 +886,14 @@ type Overview struct {
 	// ActiveLeases Count of active exclusive leases expiring after the snapshot timestamp.
 	ActiveLeases *int `json:"active_leases,omitempty"`
 
+	// ActiveSidecars Count of sidecar containers attached to currently running, dispatching, or reconciling jobs.
+	ActiveSidecars *int `json:"active_sidecars,omitempty"`
+
 	// AwaitingApprovalJobs Count of approval_gate jobs currently paused in awaiting_approval.
 	AwaitingApprovalJobs int `json:"awaiting_approval_jobs"`
+
+	// CacheTelemetry Aggregate cluster-wide CAS build cache warmth metrics across observed attempts.
+	CacheTelemetry *OverviewCacheTelemetry `json:"cache_telemetry,omitempty"`
 
 	// JobStateCounts Breakdown of workload job states for dashboard summary cards.
 	JobStateCounts *OverviewJobStateCounts `json:"job_state_counts,omitempty"`
@@ -900,6 +906,33 @@ type Overview struct {
 	RunnerStatusCounts *OverviewRunnerStatusCounts `json:"runner_status_counts,omitempty"`
 	SnapshotCursor     string                      `json:"snapshot_cursor"`
 	Systems            int                         `json:"systems"`
+}
+
+// OverviewCacheTelemetry Aggregate cluster-wide CAS build cache warmth metrics across observed attempts.
+type OverviewCacheTelemetry struct {
+	// HitRate Aggregate cache hit ratio across local and remote lookups in [0, 1].
+	HitRate float32 `json:"hit_rate"`
+
+	// Hits Total local cache hits across observed attempts.
+	Hits int64 `json:"hits"`
+
+	// Misses Total local cache misses across observed attempts.
+	Misses int64 `json:"misses"`
+
+	// RemoteDownloadBytes Total bytes downloaded from remote CAS cache stores.
+	RemoteDownloadBytes int64 `json:"remote_download_bytes"`
+
+	// RemoteHits Total remote CAS cache hits across observed attempts.
+	RemoteHits int64 `json:"remote_hits"`
+
+	// RemoteMisses Total remote CAS cache misses across observed attempts.
+	RemoteMisses int64 `json:"remote_misses"`
+
+	// RemoteUploadBytes Total bytes uploaded to remote CAS cache stores.
+	RemoteUploadBytes int64 `json:"remote_upload_bytes"`
+
+	// SampleAttempts Number of attempts that reported cache telemetry.
+	SampleAttempts int `json:"sample_attempts"`
 }
 
 // OverviewJobStateCounts Breakdown of workload job states for dashboard summary cards.
@@ -959,13 +992,16 @@ type RuntimeAttempt struct {
 	LogComplete *bool `json:"log_complete,omitempty"`
 
 	// MeasuredDurationMs Measured wall-clock execution duration in integer milliseconds, rounded upward for a positive fractional millisecond. Optional for legacy terminal attempts and absent before completion.
-	MeasuredDurationMs *int64                      `json:"measured_duration_ms,omitempty"`
-	MeasuredUsage      *int64                      `json:"measured_usage,omitempty"`
-	Revision           int64                       `json:"revision"`
-	SchemaVersion      RuntimeAttemptSchemaVersion `json:"schema_version"`
-	State              RuntimeAttemptState         `json:"state"`
-	SystemId           string                      `json:"system_id"`
-	UpdatedAt          time.Time                   `json:"updated_at"`
+	MeasuredDurationMs *int64 `json:"measured_duration_ms,omitempty"`
+	MeasuredUsage      *int64 `json:"measured_usage,omitempty"`
+
+	// Outputs Optional key/value outputs emitted by the attempt for downstream DAG jobs.
+	Outputs       *map[string]string          `json:"outputs,omitempty"`
+	Revision      int64                       `json:"revision"`
+	SchemaVersion RuntimeAttemptSchemaVersion `json:"schema_version"`
+	State         RuntimeAttemptState         `json:"state"`
+	SystemId      string                      `json:"system_id"`
+	UpdatedAt     time.Time                   `json:"updated_at"`
 }
 
 // RuntimeAttemptHandoffMode defines model for RuntimeAttempt.HandoffMode.

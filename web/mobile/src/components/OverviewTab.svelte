@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatRemaining, formatRelativeTime } from "../lib/format";
+  import { formatBytes, formatHitRate, hasOverviewCacheTelemetry } from "../lib/telemetry-format";
   import type { OrchestraStore } from "../lib/store.svelte";
 
   interface Props {
@@ -11,6 +12,9 @@
   let totalCapacity = $derived(store.systems.reduce((sum, s) => sum + (s.max_concurrency ?? 0), 0));
   let runningJobs = $derived(store.jobs.filter((j) => j.state === "running" || j.state === "dispatching").length);
   let drainingCount = $derived(store.systems.filter((s) => s.status === "draining").length);
+  let cacheTelemetry = $derived(store.overview?.cache_telemetry);
+  let hasCacheData = $derived(hasOverviewCacheTelemetry(cacheTelemetry));
+  let activeSidecars = $derived(store.overview?.active_sidecars ?? 0);
 </script>
 
 <section aria-label="Cluster Readiness" class="stack">
@@ -54,6 +58,37 @@
         <span class="stat-sub">{drainingCount} draining</span>
       </div>
     </div>
+  </div>
+
+  <div class="card" aria-label="Build Cache and Sidecars">
+    <div class="section-head">
+      <h2 class="section-title">Build Cache &amp; Sidecars</h2>
+      <span class="mono section-meta tabular-nums">{activeSidecars} active sidecar{activeSidecars === 1 ? "" : "s"}</span>
+    </div>
+    {#if !hasCacheData}
+      <p class="muted-copy">No cache telemetry recorded yet.</p>
+    {:else if cacheTelemetry}
+      <div class="cache-grid">
+        <div class="cache-metric">
+          <span class="stat-label">Hit Rate</span>
+          <span class="mono tabular-nums cache-value ok-text">{formatHitRate(cacheTelemetry.hit_rate)}</span>
+        </div>
+        <div class="cache-metric">
+          <span class="stat-label">Hits / Misses</span>
+          <span class="mono tabular-nums cache-value">
+            {(cacheTelemetry.hits ?? 0) + (cacheTelemetry.remote_hits ?? 0)} / {(cacheTelemetry.misses ?? 0) + (cacheTelemetry.remote_misses ?? 0)}
+          </span>
+        </div>
+        <div class="cache-metric">
+          <span class="stat-label">Remote Download</span>
+          <span class="mono tabular-nums cache-value">{formatBytes(cacheTelemetry.remote_download_bytes)}</span>
+        </div>
+        <div class="cache-metric">
+          <span class="stat-label">Remote Upload</span>
+          <span class="mono tabular-nums cache-value">{formatBytes(cacheTelemetry.remote_upload_bytes)}</span>
+        </div>
+      </div>
+    {/if}
   </div>
 
   <div class="card">
@@ -196,5 +231,22 @@
     font-weight: 600;
     color: var(--primary);
     flex-shrink: 0;
+  }
+  .cache-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .cache-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--surface-low);
+  }
+  .cache-value {
+    font-size: 15px;
+    font-weight: 600;
   }
 </style>
