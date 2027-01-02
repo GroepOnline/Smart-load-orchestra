@@ -127,11 +127,11 @@ func TestBlueGreenRolloutZeroDowntimeCutover(t *testing.T) {
 	if !report.ZeroDowntimeCutover || report.RolledBack || !report.AttestationsChecked {
 		t.Errorf("unexpected report flags: %+v", report)
 	}
-	if len(prober.called) != 4 {
-		t.Errorf("expected 4 HTTP probes (server, relay, bridge standby + live cutover), got %v", prober.called)
+	if len(prober.called) != 5 {
+		t.Errorf("expected 5 HTTP probes (server, relay, bridge, otlp-gateway standby + live cutover), got %v", prober.called)
 	}
-	if len(report.StandbyProbes) != 4 {
-		t.Errorf("expected 4 standby probes (server, relay, bridge, runner), got %+v", report.StandbyProbes)
+	if len(report.StandbyProbes) != 5 {
+		t.Errorf("expected 5 standby probes (server, relay, bridge, otlp-gateway, runner), got %+v", report.StandbyProbes)
 	}
 	summaryRaw, err := os.ReadFile(summaryPath)
 	if err != nil {
@@ -139,6 +139,9 @@ func TestBlueGreenRolloutZeroDowntimeCutover(t *testing.T) {
 	}
 	if !strings.Contains(string(summaryRaw), "ghcr.io/groeponline/chef-bridge@") {
 		t.Errorf("summary missing pinned chef-bridge digest:\n%s", string(summaryRaw))
+	}
+	if !strings.Contains(string(summaryRaw), "ghcr.io/groeponline/chef-otlp-gateway@") {
+		t.Errorf("summary missing pinned chef-otlp-gateway digest:\n%s", string(summaryRaw))
 	}
 }
 
@@ -366,8 +369,8 @@ func TestProductionPromotionVerifiesStagingEvidenceAndSetsAdmissionTrue(t *testi
 	if report.DryRun || !report.ZeroDowntimeCutover || !report.ProductionAdmission || report.DispatchMode != DispatchActive || report.ActiveColor != ColorBlue {
 		t.Errorf("unexpected production report: %+v", report)
 	}
-	if len(prober.called) != 4 {
-		t.Errorf("expected 4 live production HTTP probes (server, relay, bridge + live), got %v", prober.called)
+	if len(prober.called) != 5 {
+		t.Errorf("expected 5 live production HTTP probes (server, relay, bridge, otlp-gateway + live), got %v", prober.called)
 	}
 	if err := VerifyProductionReport(prodReportPath, m); err != nil {
 		t.Fatalf("VerifyProductionReport failed on live production report: %v", err)

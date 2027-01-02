@@ -17,12 +17,15 @@ import (
 )
 
 const (
-	defaultDatadogSite    = "datadoghq.eu"
-	defaultPostHogHost    = "https://eu.i.posthog.com"
-	defaultQueueSize      = 2048
-	defaultExportTimeout  = 5 * time.Second
-	defaultMaxBodyBytes   = 2 << 20 // 2 MiB
-	defaultSpilloverBytes = 16 << 20
+	defaultDatadogSite           = "datadoghq.eu"
+	defaultPostHogHost           = "https://eu.i.posthog.com"
+	defaultQueueSize             = 2048
+	defaultWorkers               = 4
+	maxWorkers                   = 64
+	defaultExportTimeout         = 5 * time.Second
+	defaultMaxBodyBytes          = 2 << 20 // 2 MiB
+	defaultSpilloverBytes        = 16 << 20
+	defaultSpilloverSegmentBytes = 1 << 20 // 1 MiB
 )
 
 // AuthConfig configures mutual/authenticated gateway ingress. At least one
@@ -64,17 +67,19 @@ type SentryConfig struct {
 
 // Config configures a Gateway instance.
 type Config struct {
-	Auth              AuthConfig
-	Datadog           DatadogConfig
-	PostHog           PostHogConfig
-	OTLPForward       OTLPForwardConfig
-	Sentry            SentryConfig
-	Client            observability.Doer
-	QueueSize         int
-	ExportTimeout     time.Duration
-	MaxBodyBytes      int64
-	SpilloverDir      string
-	SpilloverMaxBytes int64
+	Auth                     AuthConfig
+	Datadog                  DatadogConfig
+	PostHog                  PostHogConfig
+	OTLPForward              OTLPForwardConfig
+	Sentry                   SentryConfig
+	Client                   observability.Doer
+	QueueSize                int
+	Workers                  int
+	ExportTimeout            time.Duration
+	MaxBodyBytes             int64
+	SpilloverDir             string
+	SpilloverMaxBytes        int64
+	SpilloverSegmentMaxBytes int64
 }
 
 // Validate checks configuration invariants and applies safe EU defaults.
@@ -88,14 +93,20 @@ func (c *Config) Validate() error {
 	if c.QueueSize <= 0 {
 		c.QueueSize = defaultQueueSize
 	}
+	if c.Workers < 0 || c.Workers > maxWorkers {
+		return fmt.Errorf("otlpgateway: workers %d out of bounds (1..%d)", c.Workers, maxWorkers)
+	}
+	if c.Workers == 0 {
+		c.Workers = defaultWorkers
+	}
 	if c.ExportTimeout <= 0 {
 		c.ExportTimeout = defaultExportTimeout
 	}
 	if c.MaxBodyBytes <= 0 {
 		c.MaxBodyBytes = defaultMaxBodyBytes
 	}
-	if c.SpilloverMaxBytes <= 0 {
-		c.SpilloverMaxBytes = defaultSpilloverBytes
+	if err := c.validateSpillover(); err != nil {
+		return err
 	}
 	if err := c.validateDatadog(); err != nil {
 		return err
@@ -107,6 +118,22 @@ func (c *Config) Validate() error {
 		return err
 	}
 	return c.validateSentry()
+}
+
+func (c *Config) validateSpillover() error {
+	if c.SpilloverMaxBytes <= 0 {
+		c.SpilloverMaxBytes = defaultSpilloverBytes
+	}
+	if c.SpilloverSegmentMaxBytes < 0 {
+		return fmt.Errorf("otlpgateway: invalid spillover segment max bytes %d", c.SpilloverSegmentMaxBytes)
+	}
+	if c.SpilloverSegmentMaxBytes == 0 {
+		c.SpilloverSegmentMaxBytes = defaultSpilloverSegmentBytes
+	}
+	if c.SpilloverSegmentMaxBytes > c.SpilloverMaxBytes {
+		c.SpilloverSegmentMaxBytes = c.SpilloverMaxBytes
+	}
+	return nil
 }
 
 func (c *Config) validateDatadog() error {
@@ -230,10 +257,16 @@ func ConfigFromEnv(client observability.Doer) (Config, error) {
 	if cfg.QueueSize, err = parseOptionalInt("CHEF_OTLP_GATEWAY_QUEUE_SIZE"); err != nil {
 		return cfg, err
 	}
+	if cfg.Workers, err = parseOptionalInt("CHEF_OTLP_GATEWAY_WORKERS"); err != nil {
+		return cfg, err
+	}
 	if cfg.ExportTimeout, err = parseOptionalMillis("CHEF_OTLP_GATEWAY_EXPORT_TIMEOUT_MS"); err != nil {
 		return cfg, err
 	}
 	if cfg.SpilloverMaxBytes, err = parseOptionalInt64("CHEF_OTLP_GATEWAY_SPILLOVER_MAX_BYTES"); err != nil {
+		return cfg, err
+	}
+	if cfg.SpilloverSegmentMaxBytes, err = parseOptionalInt64("CHEF_OTLP_GATEWAY_SPILLOVER_SEGMENT_MAX_BYTES"); err != nil {
 		return cfg, err
 	}
 	return cfg, nil
