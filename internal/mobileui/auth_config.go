@@ -47,14 +47,14 @@ func ResolveClientID(flagValue string) string {
 	return strings.TrimSpace(os.Getenv(EnvClientID))
 }
 
-// ScopesFromPolicy extracts a deduplicated ordered list of supported scopes from the Control Plane policy.
+// ScopesFromPolicy extracts a deduplicated ordered list of operator scopes from the Control Plane policy,
+// excluding worker-only lease scopes (policy.WorkerLease) so browser OAuth clients do not request them.
 func ScopesFromPolicy(policy authz.ScopePolicy) []string {
 	groups := [][]string{
 		policy.Read,
 		policy.Write,
 		policy.Approve,
 		policy.LeaseWrite,
-		policy.WorkerLease,
 	}
 	seen := make(map[string]struct{}, 8)
 	out := make([]string, 0, 8)

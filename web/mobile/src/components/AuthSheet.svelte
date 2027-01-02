@@ -33,6 +33,10 @@
     store.authState.dpopThumbprint ? store.authState.dpopThumbprint.slice(0, 10) : "",
   );
 
+  let callbackUri = $derived(
+    globalThis.location?.origin ? `${globalThis.location.origin}/app/auth/callback` : "/app/auth/callback",
+  );
+
   function submitManualToken(event: SubmitEvent) {
     event.preventDefault();
     void store.saveToken(tokenInput);
@@ -83,8 +87,23 @@
     </div>
   {:else}
     <p class="plain-copy">
-      Single sign-on is not configured for this cluster yet. For local testing, expand the manual token option below.
+      Single sign-on is not configured for this cluster yet. Set these server variables and register the callback URL on your identity provider:
     </p>
+
+    <div class="setup-card" data-testid="oauth-setup-checklist">
+      <div class="setup-row">
+        <span class="status-label">Public client ID</span>
+        <code class="setup-code mono">CHEF_MOBILE_UI_CLIENT_ID</code>
+      </div>
+      <div class="setup-row">
+        <span class="status-label">OIDC issuer</span>
+        <code class="setup-code mono">CHEF_BOOTSTRAP_OIDC_ISSUER</code>
+      </div>
+      <div class="setup-row">
+        <span class="status-label">Redirect URI</span>
+        <code class="setup-code mono">{callbackUri}</code>
+      </div>
+    </div>
 
     <details class="manual-drawer" open={store.authState.mode === "manual"}>
       <summary class="drawer-summary">Manual token (local testing)</summary>
@@ -189,6 +208,27 @@
     font-size: 11px;
     color: var(--on-surface-variant);
     margin-left: 4px;
+  }
+  .setup-card {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--outline-variant);
+  }
+  .setup-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+  }
+  .setup-code {
+    font-size: 12px;
+    color: var(--on-surface);
+    word-break: break-all;
   }
   .manual-drawer {
     margin-top: 12px;

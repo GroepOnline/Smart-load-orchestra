@@ -1,0 +1,28 @@
+{
+  "id": "sch_01KF000000SP00R0CYC0000001",
+  "schema_version": "1.0",
+  "revision": 1,
+  "created_at": "2027-01-02T00:00:00Z",
+  "updated_at": "2027-01-02T00:00:00Z",
+  "name": "spoor-vertex-agent-cycle",
+  "cron_expression": "*/15 * * * *",
+  "timezone": "Europe/Amsterdam",
+  "job_template": {
+    "tenant_id": "chefgroep-spoor",
+    "pool_id": "polp_01KE5Q86002G7PT7N53C4F5A0S",
+    "source_id": "src_01KF000000SP00R0SRC0000001",
+    "profile_id": "prf_01KF000000SP00R0PR0F000001",
+    "priority": 50,
+    "trust_tier": "trusted_operator",
+    "handoff_mode": "jit_ephemeral",
+    "estimated_units": 1,
+    "impact": {
+      "repository": "GroepOnline/spoor",
+      "subcommand": "run",
+      "exclusive_lease_key": "worker:spoor-vertex-agent:cycle"
+    }
+  },
+  "paused": false,
+  "overlap_policy": "SKIP",
+  "catchup_window_sec": 300
+}

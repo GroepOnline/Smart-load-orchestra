@@ -86,7 +86,7 @@ func serve(ctx context.Context, ln net.Listener, cfg serverConfig) error {
 	metrics := newServeMetrics(cfg, health, exporter)
 
 	mux := http.NewServeMux()
-	mux.Handle("GET /{$}", observability.NewRootStatusHandler(observability.RootStatusConfig{Health: health, Planes: cfg.planes, Version: version}))
+	mux.Handle("GET /{$}", observability.NewRootStatusHandler(observability.RootStatusConfig{Health: health, Planes: cfg.planes, Version: version, MobileUI: cfg.mobileUI}))
 	mux.HandleFunc("GET /healthz", health.Live)
 	mux.HandleFunc("GET /readyz", health.Ready)
 	mobileui.Mount(mux, cfg.mobileUI, cfg.mobileUIAuth)
