@@ -135,6 +135,7 @@
     "github.com/GroepOnline/Smart-load-orchestra/internal/webhook.WithDLQLogger",
     "github.com/GroepOnline/Smart-load-orchestra/internal/webhook.WithTokenClient",
     "github.com/GroepOnline/Smart-load-orchestra/internal/webhook.WithTokenSourceCacheSize",
+    "github.com/GroepOnline/Smart-load-orchestra/internal/workerlease.WithFence",
     "github.com/GroepOnline/Smart-load-orchestra/tools/internal/ci03.Language",
     "github.com/GroepOnline/Smart-load-orchestra/tools/internal/sentinel.ValidateJobsPayload"
   ]
